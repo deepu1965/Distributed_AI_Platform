@@ -3,3 +3,4 @@ google-genai>=1.11.0
 fastapi
 uvicorn
 pydantic
+pyinstaller
