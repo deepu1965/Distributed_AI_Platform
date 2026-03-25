@@ -91,3 +91,7 @@ class ModularApp3Agent:
 class PlannerAlias:
     def run(self, input_data: str) -> str:
         return app.get_agent("modular_app3").run(input_data)
+
+
+if __name__ == "__main__":
+    app.run_cli()

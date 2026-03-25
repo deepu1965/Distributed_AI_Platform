@@ -1,6 +1,6 @@
-import importlib.util
 import json
 import os
+import subprocess
 import time
 import uuid
 
@@ -26,8 +26,28 @@ producer = KafkaProducer(
     value_serializer=lambda v: json.dumps(v).encode("utf-8"),
 )
 
+def _resolve_binary_path(app_id):
+    manifest_path = os.path.join(REPO_ROOT, "dist", f"{app_id}_manifest.json")
+    if os.path.exists(manifest_path):
+        try:
+            with open(manifest_path, "r", encoding="utf-8") as mf:
+                manifest = json.load(mf)
+            binary_path = manifest.get("binary_path")
+            if binary_path and os.path.exists(binary_path):
+                return binary_path
+        except Exception:
+            pass
 
-import subprocess
+    direct_binary = os.path.join(REPO_ROOT, "dist", f"{app_id}_app")
+    if os.path.exists(direct_binary):
+        return direct_binary
+
+    direct_binary_exe = direct_binary + ".exe"
+    if os.path.exists(direct_binary_exe):
+        return direct_binary_exe
+
+    return None
+
 
 def execute_task(task):
     app_id = task.get("app_id")
@@ -37,33 +57,19 @@ def execute_task(task):
     if not app_id:
         return "ERROR: Missing required task field: app_id"
 
-    # 1. Check if a standalone compiled binary exists in dist/
-    executable_path = os.path.join(REPO_ROOT, "dist", f"{app_id}_app")
-    if os.path.exists(executable_path):
-        cmd = [executable_path, "--agent", agent_name, "--input", input_data]
-        res = subprocess.run(cmd, capture_output=True, text=True)
-        if res.returncode != 0:
-            return f"ERROR running executable '{app_id}_app': {res.stderr.strip()}"
-        return res.stdout.strip()
-    
-    # Check for windows .exe equivalent
-    if os.path.exists(executable_path + ".exe"):
-        cmd = [executable_path + ".exe", "--agent", agent_name, "--input", input_data]
-        res = subprocess.run(cmd, capture_output=True, text=True)
-        if res.returncode != 0:
-            return f"ERROR running executable '{app_id}_app.exe': {res.stderr.strip()}"
-        return res.stdout.strip()
-        
-    # 2. Fallback: run the raw python file directly as an isolated subprocess
-    main_py_path = os.path.join(REPO_ROOT, "apps", app_id, "main.py")
-    if os.path.exists(main_py_path):
-        cmd = [sys.executable, main_py_path, "--agent", agent_name, "--input", input_data]
-        res = subprocess.run(cmd, capture_output=True, text=True)
-        if res.returncode != 0:
-            return f"ERROR running python script '{main_py_path}': {res.stderr.strip()}"
-        return res.stdout.strip()
-        
-    return f"ERROR: Neither executable nor main.py found for app '{app_id}'"
+    executable_path = _resolve_binary_path(app_id)
+    if not executable_path:
+        return (
+            f"ERROR: Executable not found for app '{app_id}'. "
+            f"Package first: python system/packager/packager.py --app-id {app_id}"
+        )
+
+    cmd = [executable_path, "--agent", agent_name, "--input", input_data]
+    res = subprocess.run(cmd, capture_output=True, text=True)
+    if res.returncode != 0:
+        err = res.stderr.strip() or res.stdout.strip()
+        return f"ERROR running executable '{os.path.basename(executable_path)}': {err}"
+    return res.stdout.strip()
 
 
 def main():

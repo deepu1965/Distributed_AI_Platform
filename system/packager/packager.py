@@ -118,6 +118,7 @@ def build_executable(app_id, entry_point, output_dir):
         sys.executable, "-m", "PyInstaller",
         "--onefile",
         "--name", executable_name,
+        "--hidden-import", "google.genai",
         "--distpath", output_dir,
         "--workpath", os.path.join(output_dir, "build"),
         "--specpath", output_dir,

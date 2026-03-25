@@ -3,7 +3,7 @@
   "name": "research-brief-app",
   "entry_point": "main:app",
   "runtime": "executable",
-  "packaged_at": 1774448962.8290322,
-  "binary_path": "/home/deepu/IAS_Hack2/dist/app1_app",
-  "binary_size_bytes": 41270888
+  "packaged_at": 1774450550.5151954,
+  "binary_path": "/home/sasi/IAS_H2/IAS_Hack2/dist/app1_app",
+  "binary_size_bytes": 21429736
 }

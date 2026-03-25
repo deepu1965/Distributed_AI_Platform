@@ -1,0 +1,29 @@
+[
+  {
+    "app_id": "app1",
+    "entry_point": "main:app",
+    "agent": "research_brief_app",
+    "binary_path": "/home/sasi/IAS_H2/IAS_Hack2/dist/app1_app",
+    "manifest_path": "/home/sasi/IAS_H2/IAS_Hack2/dist/app1_manifest.json",
+    "run_status": "ok",
+    "run_output": "[SDK] Tool registered: 'decompose_question'\n[SDK] Tool registered: 'collect_evidence'\n[SDK] Tool registered: 'critic_pass'\n[SDK] Tool registered: 'draft_response'\n[SDK] Agent registered: 'research_brief_app'\n[SDK] Agent registered: 'planner'\n=== Application: Research Brief App =="
+  },
+  {
+    "app_id": "app2",
+    "entry_point": "main:app",
+    "agent": "incident_triage_app",
+    "binary_path": "/home/sasi/IAS_H2/IAS_Hack2/dist/app2_app",
+    "manifest_path": "/home/sasi/IAS_H2/IAS_Hack2/dist/app2_manifest.json",
+    "run_status": "ok",
+    "run_output": "[SDK] Tool registered: 'classify_incident'\n[SDK] Tool registered: 'get_runbook'\n[SDK] Tool registered: 'draft_incident_response'\n[SDK] Tool registered: 'compose_incident_prompt'\n[SDK] Agent registered: 'incident_triage_app'\n[SDK] Agent registered: 'responder'\n=== Application: Inc"
+  },
+  {
+    "app_id": "app3",
+    "entry_point": "main:app",
+    "agent": "modular_app3",
+    "binary_path": "/home/sasi/IAS_H2/IAS_Hack2/dist/app3_app",
+    "manifest_path": "/home/sasi/IAS_H2/IAS_Hack2/dist/app3_manifest.json",
+    "run_status": "ok",
+    "run_output": "[SDK] Tool registered: 'search_tool'\n[SDK] Tool registered: 'calculator_tool'\n[SDK] Tool registered: 'database_tool'\n[SDK] Tool registered: 'api_tool'\n[SDK] Agent registered: 'modular_app3'\n[SDK] Agent registered: 'planner'\n=== Application: Modular App3 ===\nModel: gemini-2.5-flas"
+  }
+]
