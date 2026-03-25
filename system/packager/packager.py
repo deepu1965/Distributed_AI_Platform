@@ -25,11 +25,22 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__fi
 # ── Core logic ───────────────────────────────
 
 def read_app_yaml(app_id):
-    """Read and parse <app_id>.yaml from config/application."""
-    yaml_path = os.path.join(REPO_ROOT, "config", "application", f"{app_id}.yaml")
+    """Read app config from config/application/<app_id>.yaml or apps/<app_id>/app.yaml."""
+    candidate_paths = [
+        os.path.join(REPO_ROOT, "config", "application", f"{app_id}.yaml"),
+        os.path.join(REPO_ROOT, "apps", app_id, "app.yaml"),
+    ]
 
-    if not os.path.exists(yaml_path):
-        print(f"[Packager] ERROR: {yaml_path} not found.")
+    yaml_path = None
+    for path in candidate_paths:
+        if os.path.exists(path):
+            yaml_path = path
+            break
+
+    if not yaml_path:
+        print("[Packager] ERROR: No config found. Tried:")
+        for path in candidate_paths:
+            print(f"  - {path}")
         sys.exit(1)
 
     try:

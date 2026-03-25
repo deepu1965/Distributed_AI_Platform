@@ -1,0 +1,9 @@
+{
+  "app_id": "app3",
+  "name": "modular-agent-app3",
+  "entry_point": "main:app",
+  "runtime": "executable",
+  "packaged_at": 1774446853.0998292,
+  "binary_path": "/home/sasi/IAS_H2/IAS_Hack2/dist/app3_app",
+  "binary_size_bytes": 21442472
+}

@@ -2,9 +2,8 @@
   "app_id": "app1",
   "name": "research-brief-app",
   "entry_point": "main:app",
-  "runtime": "python",
-  "packaged_at": 1774439384.974489,
-  "bundle_path": "/home/deepu/IAS_Hack2/dist/app1_bundle.zip",
-  "bundle_size_bytes": 1820,
-  "file_count": 2
+  "runtime": "executable",
+  "packaged_at": 1774446525.221739,
+  "binary_path": "/home/sasi/IAS_H2/IAS_Hack2/dist/app1_app",
+  "binary_size_bytes": 21428984
 }

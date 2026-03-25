@@ -1,0 +1,9 @@
+{
+  "app_id": "app2",
+  "name": "incident-triage-app",
+  "entry_point": "main:app",
+  "runtime": "executable",
+  "packaged_at": 1774446805.416604,
+  "binary_path": "/home/sasi/IAS_H2/IAS_Hack2/dist/app2_app",
+  "binary_size_bytes": 21431616
+}
