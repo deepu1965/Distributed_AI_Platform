@@ -47,15 +47,15 @@ def main():
     time.sleep(8)
 
     print("[2/4] Starting Worker 1...")
-    run_in_new_terminal("Worker-1", "python worker/worker.py")
+    run_in_new_terminal("Worker-1", "python system/worker/worker.py")
     time.sleep(1)
 
     print("[3/4] Starting Worker 2...")
-    run_in_new_terminal("Worker-2", "python worker/worker.py")
+    run_in_new_terminal("Worker-2", "python system/worker/worker.py")
     time.sleep(1)
 
     print("[4/4] Starting Worker 3...")
-    run_in_new_terminal("Worker-3", "python worker/worker.py")
+    run_in_new_terminal("Worker-3", "python system/worker/worker.py")
     time.sleep(2)
 
     print("\n[5/5] Starting Master Node...")
