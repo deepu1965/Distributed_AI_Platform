@@ -109,7 +109,34 @@ Both run on Gemini 2.5 Flash-Lite when `GEMINI_API_KEY` is set.
 Without a key, they run in safe fallback mode so platform orchestration still works.
 
 ---
+---
 
+## Team 2: Orchestrator & Packager (Detailed Guide)
+
+Team 2 is responsible for the **FastAPI Orchestrator Layer** and the **Application Packager**. 
+
+### 1. Orchestrator API (`system/orchestrator/master.py`)
+The Orchestrator acts as the "brain" and the active REST API gateway of the platform. Instead of blocking operations locally, it interacts with worker nodes asynchronously via Kafka.
+* **POST `/submit`**: Accepts a JSON payload containing the task instructions (`app_id`, `entry_point`, `agent`, `input`). Internally generates a `task_id` and publishes the request via a `KafkaProducer` to the `tasks` topic.
+* **Background Listener**: A daemonized consumer reads continuously from the `results` topic to capture finished outputs and store them in an in-memory state dictionary (`_results`).
+* **GET `/result/{task_id}`**: Fast endpoint that queries the `_results` dictionary, either popping the final result if complete, or returning `status: "pending"` otherwise.
+
+**How to run standalone:**
+```bash
+uvicorn system.orchestrator.master:app --host 0.0.0.0 --port 8000 --reload
+```
+
+### 2. Application Packager (`system/packager/packager.py`)
+Because our agent apps are structured loosely, the packager bundles an application context into an isolated deployable zip archive, combined with its necessary manifest configurations.
+* **Usage**: Point it at an `app_id`. It dynamically reads `config/application/<app_id>.yaml`.
+* **Output**: Writes `dist/<app_id>_bundle.zip` containing the app code and `dist/<app_id>_manifest.json` containing standardized execution metadata (`name`, `entry_point`, `runtime`).
+
+**How to package an app:**
+```bash
+python system/packager/packager.py --app-id app1
+```
+
+---
 ## Kafka topics
 
 | Topic | Producer | Consumer |
