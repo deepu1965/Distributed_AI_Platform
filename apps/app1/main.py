@@ -126,3 +126,6 @@ class ResearchBriefApp:
 class PlannerAlias:
     def run(self, input_data: str) -> str:
         return app.get_agent("research_brief_app").run(input_data)
+
+if __name__ == "__main__":
+    app.run_cli()

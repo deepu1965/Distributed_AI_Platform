@@ -27,54 +27,43 @@ producer = KafkaProducer(
 )
 
 
-def _load_app_from_task(app_id, entry_point):
-    """Load app object from apps/<app_id>/<module>.py:<symbol>."""
-    if not app_id:
-        raise ValueError("Missing required task field: app_id")
-
-    module_name = "main"
-    symbol_name = "app"
-    if entry_point:
-        if ":" not in entry_point:
-            raise ValueError("entry_point must be in '<module>:<symbol>' format")
-        module_name, symbol_name = entry_point.split(":", 1)
-
-    app_root = os.path.join(REPO_ROOT, "apps", app_id)
-    module_file = os.path.join(app_root, *module_name.split(".")) + ".py"
-
-    if not os.path.exists(module_file):
-        raise FileNotFoundError(f"App module not found: {module_file}")
-
-    spec_name = f"runtime_{app_id}_{module_name.replace('.', '_')}"
-    spec = importlib.util.spec_from_file_location(spec_name, module_file)
-    if spec is None or spec.loader is None:
-        raise ImportError(f"Could not create import spec for {module_file}")
-
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-
-    if not hasattr(module, symbol_name):
-        raise AttributeError(f"Symbol '{symbol_name}' not found in module '{module_name}'")
-
-    app_obj = getattr(module, symbol_name)
-    if not hasattr(app_obj, "get_agent"):
-        raise TypeError("Loaded symbol is not a valid AgentApp-like object")
-
-    return app_obj
-
+import subprocess
 
 def execute_task(task):
     app_id = task.get("app_id")
-    entry_point = task.get("entry_point", "main:app")
     agent_name = task.get("agent", "planner")
     input_data = task.get("input", "")
 
-    app = _load_app_from_task(app_id, entry_point)
-    agent = app.get_agent(agent_name)
-    if not agent:
-        return f"ERROR: agent '{agent_name}' not registered in app '{app_id}'. Available: {app.list_agents()}"
+    if not app_id:
+        return "ERROR: Missing required task field: app_id"
 
-    return agent.run(input_data)
+    # 1. Check if a standalone compiled binary exists in dist/
+    executable_path = os.path.join(REPO_ROOT, "dist", f"{app_id}_app")
+    if os.path.exists(executable_path):
+        cmd = [executable_path, "--agent", agent_name, "--input", input_data]
+        res = subprocess.run(cmd, capture_output=True, text=True)
+        if res.returncode != 0:
+            return f"ERROR running executable '{app_id}_app': {res.stderr.strip()}"
+        return res.stdout.strip()
+    
+    # Check for windows .exe equivalent
+    if os.path.exists(executable_path + ".exe"):
+        cmd = [executable_path + ".exe", "--agent", agent_name, "--input", input_data]
+        res = subprocess.run(cmd, capture_output=True, text=True)
+        if res.returncode != 0:
+            return f"ERROR running executable '{app_id}_app.exe': {res.stderr.strip()}"
+        return res.stdout.strip()
+        
+    # 2. Fallback: run the raw python file directly as an isolated subprocess
+    main_py_path = os.path.join(REPO_ROOT, "apps", app_id, "main.py")
+    if os.path.exists(main_py_path):
+        cmd = [sys.executable, main_py_path, "--agent", agent_name, "--input", input_data]
+        res = subprocess.run(cmd, capture_output=True, text=True)
+        if res.returncode != 0:
+            return f"ERROR running python script '{main_py_path}': {res.stderr.strip()}"
+        return res.stdout.strip()
+        
+    return f"ERROR: Neither executable nor main.py found for app '{app_id}'"
 
 
 def main():

@@ -11,3 +11,6 @@ app = AgentApp()
 MODEL_NAME = os.getenv("GEMINI_MODEL", "gemini-2.5-flash-lite")
 
 register_app2(app, MODEL_NAME)
+
+if __name__ == "__main__":
+    app.run_cli()

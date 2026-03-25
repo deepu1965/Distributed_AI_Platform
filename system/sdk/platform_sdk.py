@@ -1,7 +1,25 @@
+import argparse
+import sys
+
 class AgentApp:
     def __init__(self):
         self.agents = {}
         self.tools = {}
+
+    def run_cli(self):
+        """Execute agent based on CLI arguments."""
+        parser = argparse.ArgumentParser(description="Agent App CLI")
+        parser.add_argument("--agent", required=True, help="Agent name to run")
+        parser.add_argument("--input", required=True, help="Input data for the agent")
+        args = parser.parse_args()
+
+        agent = self.get_agent(args.agent)
+        if not agent:
+            print(f"ERROR: agent '{args.agent}' not found")
+            sys.exit(1)
+        
+        result = agent.run(args.input)
+        print(result)
 
     def agent(self, name):
         """Register a class as a named agent."""
