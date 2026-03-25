@@ -1,9 +1,0 @@
-{
-  "app_id": "app1",
-  "name": "research-brief-app",
-  "entry_point": "main:app",
-  "runtime": "executable",
-  "packaged_at": 1774446048.8071833,
-  "binary_path": "/home/akmal-ali/3rd_year/sem6/ias/hack2/IAS_Hack2/dist/app1_app",
-  "binary_size_bytes": 33567592
-}
