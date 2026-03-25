@@ -1,2 +1,5 @@
-kafka-python==2.0.2
+kafka-python-ng
 google-genai>=1.11.0
+fastapi
+uvicorn
+pydantic
