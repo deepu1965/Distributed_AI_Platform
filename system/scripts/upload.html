@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>App Upload + Runtime Console</title>
+  <style>
+    body { font-family: Arial, sans-serif; margin: 24px; background: #0b1020; color: #e8ecff; }
+    .card { background: #131a32; border: 1px solid #27325f; border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+    h1, h2 { margin: 0 0 12px 0; }
+    input, textarea, button, select { width: 100%; margin-top: 6px; margin-bottom: 10px; padding: 8px; border-radius: 6px; border: 1px solid #3b4a85; background: #0e1430; color: #f3f5ff; }
+    button { cursor: pointer; background: #2f57ff; border: none; font-weight: 600; }
+    button.secondary { background: #25315c; }
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .mono { font-family: Consolas, monospace; white-space: pre-wrap; background: #0a1025; border: 1px solid #2a376b; padding: 10px; border-radius: 6px; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { text-align: left; border-bottom: 1px solid #2a376b; padding: 8px; }
+    .pill { padding: 2px 8px; border-radius: 12px; font-size: 12px; }
+    .active { background: #1f7a4f; }
+    .inactive { background: #733333; }
+  </style>
+</head>
+<body>
+  <h1>Distributed App Console</h1>
+
+  <div class="card">
+    <h2>Upload App ZIP</h2>
+    <form id="uploadForm">
+      <label>App Name</label>
+      <input id="appName" required placeholder="example: app4" />
+
+      <label>Zip File</label>
+      <input id="zipFile" type="file" accept=".zip" required />
+
+      <label>
+        <input id="packageExecutable" type="checkbox" style="width:auto;margin-right:8px;" />
+        Package executable after upload
+      </label>
+
+      <button type="submit">Upload App</button>
+    </form>
+    <div id="uploadResult" class="mono"></div>
+  </div>
+
+  <div class="card">
+    <h2>Runtime Dashboard</h2>
+    <button id="refreshApps" class="secondary">Refresh Apps</button>
+    <div id="appSummary" class="mono"></div>
+    <table>
+      <thead>
+        <tr>
+          <th>App</th>
+          <th>Default Agent</th>
+          <th>Entry Point</th>
+          <th>Status</th>
+          <th>Executable</th>
+        </tr>
+      </thead>
+      <tbody id="appsTable"></tbody>
+    </table>
+  </div>
+
+  <div class="card">
+    <h2>Run App from UI</h2>
+    <div class="row">
+      <div>
+        <label>App</label>
+        <select id="runAppName"></select>
+      </div>
+      <div>
+        <label>Agent (optional override)</label>
+        <input id="runAgent" placeholder="leave blank to use default agent" />
+      </div>
+    </div>
+    <label>Input</label>
+    <textarea id="runInput" rows="5" placeholder="Describe what you want the app to do"></textarea>
+    <button id="runAppBtn">Run App</button>
+    <div id="runResult" class="mono"></div>
+  </div>
+
+  <script>
+    async function api(url, options = {}) {
+      const res = await fetch(url, options);
+      const text = await res.text();
+      let body;
+      try { body = JSON.parse(text); } catch { body = { raw: text }; }
+      if (!res.ok) {
+        throw new Error(body.detail || text || `HTTP ${res.status}`);
+      }
+      return body;
+    }
+
+    async function refreshApps() {
+      const data = await api('/apps/status');
+      const active = data.active_count || 0;
+      const total = data.total_count || 0;
+
+      document.getElementById('appSummary').textContent =
+        `Active apps: ${active}/${total}\nMaster API: ${data.master_api_url}`;
+
+      const table = document.getElementById('appsTable');
+      table.innerHTML = '';
+      const select = document.getElementById('runAppName');
+      select.innerHTML = '';
+
+      for (const app of data.apps || []) {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+          <td>${app.app_name}</td>
+          <td>${app.default_agent}</td>
+          <td>${app.entry_point}</td>
+          <td><span class="pill ${app.active ? 'active' : 'inactive'}">${app.active ? 'active' : 'inactive'}</span></td>
+          <td>${app.executable_path || '-'}</td>
+        `;
+        table.appendChild(tr);
+
+        const opt = document.createElement('option');
+        opt.value = app.app_name;
+        opt.textContent = `${app.app_name} (${app.default_agent})`;
+        select.appendChild(opt);
+      }
+    }
+
+    document.getElementById('uploadForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const result = document.getElementById('uploadResult');
+      result.textContent = 'Uploading...';
+
+      try {
+        const fd = new FormData();
+        fd.append('app_name', document.getElementById('appName').value.trim());
+        fd.append('zip_file', document.getElementById('zipFile').files[0]);
+        fd.append('package_executable', document.getElementById('packageExecutable').checked ? 'true' : 'false');
+
+        const data = await api('/upload-app', { method: 'POST', body: fd });
+        result.textContent = JSON.stringify(data, null, 2);
+        await refreshApps();
+      } catch (err) {
+        result.textContent = `Upload failed: ${err.message}`;
+      }
+    });
+
+    document.getElementById('refreshApps').addEventListener('click', async () => {
+      try { await refreshApps(); } catch (err) {
+        document.getElementById('appSummary').textContent = `Refresh failed: ${err.message}`;
+      }
+    });
+
+    document.getElementById('runAppBtn').addEventListener('click', async () => {
+      const out = document.getElementById('runResult');
+      out.textContent = 'Submitting task...';
+      try {
+        const payload = {
+          app_name: document.getElementById('runAppName').value,
+          input: document.getElementById('runInput').value,
+          timeout_s: 60
+        };
+
+        const agent = document.getElementById('runAgent').value.trim();
+        if (agent) payload.agent = agent;
+
+        const data = await api('/run-app', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+
+        out.textContent = JSON.stringify(data, null, 2);
+      } catch (err) {
+        out.textContent = `Run failed: ${err.message}`;
+      }
+    });
+
+    refreshApps().catch((err) => {
+      document.getElementById('appSummary').textContent = `Init failed: ${err.message}`;
+    });
+  </script>
+</body>
+</html>

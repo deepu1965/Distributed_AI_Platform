@@ -1,6 +1,7 @@
 import json
 import os
 import subprocess
+import sys
 import time
 import uuid
 
@@ -49,6 +50,13 @@ def _resolve_binary_path(app_id):
     return None
 
 
+def _resolve_main_py_path(app_id):
+    main_py = os.path.join(REPO_ROOT, "apps", app_id, "main.py")
+    if os.path.exists(main_py):
+        return main_py
+    return None
+
+
 def execute_task(task):
     app_id = task.get("app_id")
     agent_name = task.get("agent", "planner")
@@ -57,19 +65,44 @@ def execute_task(task):
     if not app_id:
         return "ERROR: Missing required task field: app_id"
 
-    executable_path = _resolve_binary_path(app_id)
-    if not executable_path:
-        return (
-            f"ERROR: Executable not found for app '{app_id}'. "
-            f"Package first: python system/packager/packager.py --app-id {app_id}"
-        )
+    main_py_path = _resolve_main_py_path(app_id)
+    if main_py_path:
+        py_cmd = [sys.executable, main_py_path, "--agent", agent_name, "--input", input_data]
+        py_res = subprocess.run(py_cmd, capture_output=True, text=True)
+        if py_res.returncode == 0:
+            return py_res.stdout.strip()
 
-    cmd = [executable_path, "--agent", agent_name, "--input", input_data]
-    res = subprocess.run(cmd, capture_output=True, text=True)
-    if res.returncode != 0:
-        err = res.stderr.strip() or res.stdout.strip()
-        return f"ERROR running executable '{os.path.basename(executable_path)}': {err}"
-    return res.stdout.strip()
+        py_err = py_res.stderr.strip() or py_res.stdout.strip()
+
+        executable_path = _resolve_binary_path(app_id)
+        if executable_path:
+            exe_cmd = [executable_path, "--agent", agent_name, "--input", input_data]
+            exe_res = subprocess.run(exe_cmd, capture_output=True, text=True)
+            if exe_res.returncode == 0:
+                return exe_res.stdout.strip()
+
+            exe_err = exe_res.stderr.strip() or exe_res.stdout.strip()
+            return (
+                f"ERROR running app '{app_id}'. "
+                f"main.py failed: {py_err} | executable failed: {exe_err}"
+            )
+
+        return f"ERROR running app '{app_id}' via main.py: {py_err}"
+
+    executable_path = _resolve_binary_path(app_id)
+    if executable_path:
+        exe_cmd = [executable_path, "--agent", agent_name, "--input", input_data]
+        exe_res = subprocess.run(exe_cmd, capture_output=True, text=True)
+        if exe_res.returncode == 0:
+            return exe_res.stdout.strip()
+
+        exe_err = exe_res.stderr.strip() or exe_res.stdout.strip()
+        return f"ERROR running executable '{os.path.basename(executable_path)}': {exe_err}"
+
+    return (
+        f"ERROR: App '{app_id}' has no runnable main.py or executable. "
+        f"Expected apps/{app_id}/main.py or dist/{app_id}_app(.exe)"
+    )
 
 
 def main():
