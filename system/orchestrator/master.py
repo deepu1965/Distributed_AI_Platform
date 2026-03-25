@@ -1,11 +1,14 @@
 import json
+import os
 import threading
 import time
 import uuid
 
+from fastapi import FastAPI, status
+from pydantic import BaseModel
 from kafka import KafkaConsumer, KafkaProducer
 
-KAFKA_BROKER = "localhost:9092"
+KAFKA_BROKER = os.environ.get("KAFKA_BROKER", "localhost:9092")
 TASK_TOPIC = "tasks"
 RESULT_TOPIC = "results"
 
@@ -66,48 +69,48 @@ def wait_for_result(task_id, timeout=30):
     return {"task_id": task_id, "output": "ERROR: timeout waiting for result"}
 
 
-def main():
+# ── FastAPI App ───────────────────────────────
+
+app = FastAPI(title="Distributed Agent Platform - Master Node")
+
+class TaskRequest(BaseModel):
+    app_id: str
+    entry_point: str
+    agent: str
+    input: str
+
+class TaskResponse(BaseModel):
+    task_id: str
+    status: str
+
+@app.on_event("startup")
+async def startup_event():
+    """Start the background result listener thread when API starts."""
     listener_thread = threading.Thread(target=_listen_for_results, daemon=True)
     listener_thread.start()
 
+@app.post("/submit", response_model=TaskResponse, status_code=status.HTTP_202_ACCEPTED)
+async def submit_task(request: TaskRequest):
+    """Submit a task to the Kafka tasks topic."""
+    task_id = send_task(request.app_id, request.entry_point, request.agent, request.input)
+    return {"task_id": task_id, "status": "submitted"}
+
+@app.get("/result/{task_id}")
+async def get_result(task_id: str):
+    """Retrieve the result of a task if it's completed."""
+    with _results_lock:
+        if task_id in _results:
+            return _results.pop(task_id)
+        
+    return {"task_id": task_id, "status": "pending or not found"}
+
+
+def main():
+    import uvicorn
     print("=" * 50)
-    print("  Distributed Agent Platform - Master Node")
+    print("  Distributed Agent Platform - Master Node API")
     print("=" * 50)
-
-    tasks = [
-        (
-            "app1",
-            "main:app",
-            "research_brief_app",
-            "Build a practical research brief on AI agents in healthcare compliance",
-        ),
-        (
-            "app2",
-            "main:app",
-            "incident_triage_app",
-            "Payments API latency has tripled and 20% of checkouts are failing",
-        ),
-    ]
-
-    task_ids = []
-    for app_id, entry_point, agent, input_data in tasks:
-        tid = send_task(app_id, entry_point, agent, input_data)
-        task_ids.append((tid, app_id, agent))
-
-    print(f"\n[Master] Waiting for {len(task_ids)} results...\n")
-
-    for task_id, app_id, agent in task_ids:
-        result = wait_for_result(task_id)
-        print(f"\n{'-' * 40}")
-        print(f"  App     : {app_id}")
-        print(f"  Agent   : {agent}")
-        print(f"  Task ID : {task_id[:8]}...")
-        print(f"  Output  : {result.get('output', 'N/A')}")
-        print(f"  Worker  : {result.get('worker_id', 'unknown')}")
-
-    print(f"\n{'=' * 50}")
-    print("  All tasks complete.")
-    print(f"{'=' * 50}")
+    uvicorn.run("system.orchestrator.master:app", host="0.0.0.0", port=8000, reload=True)
 
 
 if __name__ == "__main__":

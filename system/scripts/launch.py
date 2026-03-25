@@ -59,7 +59,7 @@ def main():
     time.sleep(2)
 
     print("\n[5/5] Starting Master Node...")
-    run_in_new_terminal("Master", "python orchestrator/master.py")
+    run_in_new_terminal("Master", "uvicorn system.orchestrator.master:app --host 0.0.0.0 --port 8000")
 
     print(
         "\nAll nodes launched.\n"
