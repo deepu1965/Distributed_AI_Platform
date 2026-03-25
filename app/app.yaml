@@ -1,0 +1,9 @@
+name: sample_app
+runtime: python
+entrypoint: "python app/main.py"
+port: 5000
+agents_required: 1
+
+artifacts:
+  agents: app/modules/agents
+  tools: app/modules/tools
