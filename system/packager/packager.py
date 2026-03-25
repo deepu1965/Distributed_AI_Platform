@@ -2,14 +2,14 @@
 # system/packager/packager.py
 # TEAM 2 OWNS THIS FILE
 # ─────────────────────────────────────────────
-# Packages an app directory into a deployable bundle.
+# Packages an app directory into a standalone executable.
 #
 # Usage:
 #   python system/packager/packager.py --app-id app1
 #
 # Output:
-#   dist/<app_id>_bundle.zip   ← zipped app contents
-#   dist/<app_id>_manifest.json    ← metadata for the loader
+#   dist/<app_id>_app (or .exe)  ← PyInstaller standalone binary
+#   dist/<app_id>_manifest.json  ← metadata for the system
 # ─────────────────────────────────────────────
 
 import argparse
@@ -17,7 +17,8 @@ import json
 import os
 import sys
 import time
-import zipfile
+import subprocess
+import shutil
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -31,7 +32,6 @@ def read_app_yaml(app_id):
         print(f"[Packager] ERROR: {yaml_path} not found.")
         sys.exit(1)
 
-    # Try PyYAML first (preferred)
     try:
         import yaml
         with open(yaml_path, "r") as f:
@@ -41,7 +41,7 @@ def read_app_yaml(app_id):
     except ImportError:
         pass
 
-    # Fallback: simple line-by-line key: value parser
+    # Fallback parser
     data = {}
     current_section = None
     with open(yaml_path, "r") as f:
@@ -66,10 +66,9 @@ def read_app_yaml(app_id):
     print(f"[Packager] Parsed {yaml_path} (fallback parser)")
     return data
 
-
 def normalize_manifest(raw_config, app_id):
     """Convert app.yaml fields into the standard manifest schema."""
-    app_data = raw_config.get("app", raw_config)  # Handle nested 'app' section
+    app_data = raw_config.get("app", raw_config)
     manifest = {}
 
     manifest["app_id"] = app_id
@@ -82,90 +81,108 @@ def normalize_manifest(raw_config, app_id):
     manifest["entry_point"] = entry_point
 
     # runtime
-    manifest["runtime"] = app_data.get("runtime", "python")
-
-    # packaging metadata
+    manifest["runtime"] = app_data.get("runtime", "executable")
     manifest["packaged_at"] = time.time()
 
     return manifest
 
+def build_executable(app_id, entry_point, output_dir):
+    """Run PyInstaller via subprocess on the target file."""
+    # Entry point is usually "main:app" - we want the file part, e.g. "main"
+    module_name = entry_point.split(":")[0]
+    
+    app_root = os.path.join(REPO_ROOT, "apps", app_id)
+    module_file = os.path.join(app_root, f"{module_name}.py")
 
-def create_bundle_zip(app_dir, output_path):
-    """Zip the entire app directory into a bundle."""
-    if not os.path.isdir(app_dir):
-        print(f"[Packager] ERROR: App directory '{app_dir}' does not exist.")
+    if not os.path.exists(module_file):
+        print(f"[Packager] ERROR: Entry point module not found at {module_file}")
         sys.exit(1)
 
-    count = 0
-    with zipfile.ZipFile(output_path, "w", zipfile.ZIP_DEFLATED) as zf:
-        for root, dirs, files in os.walk(app_dir):
-            # Skip hidden dirs and __pycache__
-            dirs[:] = [d for d in dirs if not d.startswith(".") and d != "__pycache__"]
+    print(f"[Packager] Running PyInstaller on {module_file}...")
+    
+    executable_name = f"{app_id}_app"
+    
+    # Run PyInstaller
+    cmd = [
+        sys.executable, "-m", "PyInstaller",
+        "--onefile",
+        "--name", executable_name,
+        "--distpath", output_dir,
+        "--workpath", os.path.join(output_dir, "build"),
+        "--specpath", output_dir,
+        module_file
+    ]
 
-            for filename in files:
-                if filename.endswith(".pyc") or filename.startswith("."):
-                    continue
+    # Suppress verbose output from PyInstaller
+    subprocess.run(cmd, check=True)
+    
+    # Cleanup immediate PyInstaller artifacts, leaving only the executable
+    spec_file = os.path.join(output_dir, f"{executable_name}.spec")
+    if os.path.exists(spec_file):
+        os.remove(spec_file)
+    
+    build_dir = os.path.join(output_dir, "build")
+    if os.path.exists(build_dir):
+        shutil.rmtree(build_dir)
 
-                filepath = os.path.join(root, filename)
-                arcname = os.path.relpath(filepath, app_dir)
-                zf.write(filepath, arcname)
-                count += 1
+    # Extension might be .exe on Windows
+    binary_path = os.path.join(output_dir, executable_name)
+    if os.path.exists(binary_path + ".exe"):
+        binary_path += ".exe"
 
-    return count
-
+    return binary_path
 
 def package(app_id):
     """Main packaging pipeline."""
     print("=" * 50)
-    print("  Distributed Agent Platform — Packager")
+    print("  Distributed Agent Platform — Executable Packager")
     print("=" * 50)
 
-    app_dir = os.path.join(REPO_ROOT, "apps", app_id)
-
     # Step 1: Read config
-    print(f"\n[1/3] Reading config for '{app_id}'...")
+    print(f"\n[1/4] Reading config for '{app_id}'...")
     raw_config = read_app_yaml(app_id)
 
     # Step 2: Normalize manifest
-    print("[2/3] Building manifest...")
+    print("[2/4] Building manifest metadata...")
     manifest = normalize_manifest(raw_config, app_id)
 
-    # Step 3: Create output directory
+    # Step 3: Create Output Directory
     output_dir = os.path.join(REPO_ROOT, "dist")
     os.makedirs(output_dir, exist_ok=True)
 
-    # Step 4: Create zip bundle
-    bundle_name = f"{app_id}_bundle.zip"
-    bundle_path = os.path.join(output_dir, bundle_name)
-    print(f"[3/3] Creating bundle → {bundle_path}")
-    file_count = create_bundle_zip(app_dir, bundle_path)
-    bundle_size = os.path.getsize(bundle_path)
+    # Step 4: Build Executable
+    print("[3/4] Compiling executable via PyInstaller (this may take a moment)...")
+    try:
+        binary_path = build_executable(app_id, manifest["entry_point"], output_dir)
+        binary_size = os.path.getsize(binary_path)
+    except subprocess.CalledProcessError as e:
+        print(f"[Packager] PyInstaller build failed: {e}")
+        sys.exit(1)
 
     # Step 5: Write manifest
+    print("[4/4] Writing manifest...")
     manifest_name = f"{app_id}_manifest.json"
     manifest_path = os.path.join(output_dir, manifest_name)
-    manifest["bundle_path"] = bundle_path
-    manifest["bundle_size_bytes"] = bundle_size
-    manifest["file_count"] = file_count
+    manifest["binary_path"] = binary_path
+    manifest["binary_size_bytes"] = binary_size
 
     with open(manifest_path, "w") as f:
         json.dump(manifest, f, indent=2)
 
     # Summary
     print(f"\n{'─' * 50}")
-    print(f"  ✅ Packaging complete!")
-    print(f"  Bundle  : {bundle_path} ({bundle_size} bytes, {file_count} files)")
+    print(f"  ✅ Executable Packaging complete!")
+    print(f"  Binary  : {binary_path} ({binary_size} bytes)")
     print(f"  Manifest: {manifest_path}")
     print(f"{'─' * 50}")
 
-    return bundle_path, manifest_path
-
+    return binary_path, manifest_path
 
 # ── CLI entrypoint ───────────────────────────
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(
-        description="Package an app directory into a deployable bundle."
+        description="Package an app directory into a standalone executable."
     )
     parser.add_argument(
         "--app-id",
