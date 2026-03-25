@@ -127,14 +127,16 @@ uvicorn system.orchestrator.master:app --host 0.0.0.0 --port 8000 --reload
 ```
 
 ### 2. Application Packager (`system/packager/packager.py`)
-Because our agent apps are structured loosely, the packager bundles an application context into an isolated deployable zip archive, combined with its necessary manifest configurations.
-* **Usage**: Point it at an `app_id`. It dynamically reads `config/application/<app_id>.yaml`.
-* **Output**: Writes `dist/<app_id>_bundle.zip` containing the app code and `dist/<app_id>_manifest.json` containing standardized execution metadata (`name`, `entry_point`, `runtime`).
+Because our agent apps shouldn't rely on the host having a specific Python environment, the packager builds standalone binary executables of the applications!
+* **Usage**: Point it at an `app_id`. It dynamically reads `config/application/<app_id>.yaml` and installs requirements.
+* **Output**: Uses PyInstaller to write a fully compiled standalone binary `dist/<app_id>_app` containing the Python interpreter and the app code, plus a `dist/<app_id>_manifest.json` containing standardized execution metadata.
 
 **How to package an app:**
 ```bash
 python system/packager/packager.py --app-id app1
 ```
+
+---
 
 ---
 ## Kafka topics
