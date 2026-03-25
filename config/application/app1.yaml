@@ -1,0 +1,5 @@
+app:
+  app_id: app1
+  name: research-brief-app
+  entry_point: main:app
+  default_agent: research_brief_app

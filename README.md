@@ -4,19 +4,33 @@
 
 ```
 distributed-agent-platform/
-├── sdk/
-│   └── platform_sdk.py       ← TEAM 1
-├── orchestrator/
-│   └── master.py             ← TEAM 2
-├── worker/
-│   └── worker.py             ← TEAM 3 (you)
-├── app/
-│   ├── main.py               ← TEAM 5
-│   └── app.yaml
+├── system/
+│   ├── sdk/
+│   │   └── platform_sdk.py
+│   ├── orchestrator/
+│   │   └── master.py
+│   ├── worker/
+│   │   └── worker.py
+│   └── scripts/
+│       └── launch.py
+├── config/
+│   ├── platform/
+│   │   ├── kafka.yaml
+│   │   └── runtime.yaml
+│   └── application/
+│       ├── app1.yaml
+│       └── app2.yaml
+├── apps/
+│   ├── app1/
+│   │   └── main.py
+│   └── app2/
+│       └── main.py
+├── sdk/                      ← compatibility shim
+├── orchestrator/             ← compatibility shim
+├── worker/                   ← compatibility shim
+├── scripts/                  ← compatibility shim
 ├── infra/
-│   └── docker-compose.yml    ← TEAM 4
-├── scripts/
-│   └── launch.py             ← auto-launcher
+│   └── docker-compose.yml
 └── requirements.txt
 ```
 
@@ -26,11 +40,11 @@ distributed-agent-platform/
 
 | Team | Members | File | Job |
 |------|---------|------|-----|
-| T1 | M1 + M2 | sdk/platform_sdk.py | @agent, @tool decorators |
-| T2 | M3 + M4 | orchestrator/master.py | FastAPI + Kafka producer |
-| T3 | M5 + M6 | worker/worker.py | Kafka consumer + executor |
+| T1 | M1 + M2 | system/sdk/platform_sdk.py | @agent, @tool decorators |
+| T2 | M3 + M4 | system/orchestrator/master.py | Kafka producer + task routing |
+| T3 | M5 + M6 | system/worker/worker.py | Kafka consumer + dynamic app loader |
 | T4 | M7 + M8 | infra/docker-compose.yml | Kafka infra + debug support |
-| T5 | M9 + M10 | app/main.py | Demo agents + integration |
+| T5 | M9 + M10 | apps/app1/main.py, apps/app2/main.py | Sample agentic applications |
 
 ---
 
@@ -38,6 +52,19 @@ distributed-agent-platform/
 
 ```bash
 pip install -r requirements.txt
+```
+
+Set your Gemini API key (you can provide this at runtime):
+
+Windows PowerShell:
+```powershell
+$env:GEMINI_API_KEY="YOUR_API_KEY"
+```
+
+Optional model override (default is Gemini 2.5 Flash-Lite):
+
+```powershell
+$env:GEMINI_MODEL="gemini-2.5-flash-lite"
 ```
 
 ---
@@ -66,6 +93,23 @@ python scripts/launch.py
 
 ---
 
+## Sample Agentic AI Applications
+
+The app layer now contains two sample multi-step agentic applications:
+
+1. `research_brief_app`
+  - Flow: planner -> evidence collector -> critic -> final writer
+  - Good for: research synthesis and action-oriented brief generation
+
+2. `incident_triage_app`
+  - Flow: severity classifier -> runbook mapper -> response drafter
+  - Good for: incident handling and customer/internal comms drafts
+
+Both run on Gemini 2.5 Flash-Lite when `GEMINI_API_KEY` is set.
+Without a key, they run in safe fallback mode so platform orchestration still works.
+
+---
+
 ## Kafka topics
 
 | Topic | Producer | Consumer |
@@ -77,6 +121,8 @@ python scripts/launch.py
 ```json
 {
   "task_id": "uuid",
+  "app_id": "app1",
+  "entry_point": "main:app",
   "agent": "planner",
   "input": "AI agents in healthcare"
 }

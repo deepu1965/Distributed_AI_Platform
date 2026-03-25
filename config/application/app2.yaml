@@ -1,0 +1,5 @@
+app:
+  app_id: app2
+  name: incident-triage-app
+  entry_point: main:app
+  default_agent: incident_triage_app

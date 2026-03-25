@@ -1,0 +1,3 @@
+runtime:
+  default_entry_point: main:app
+  default_model: gemini-2.5-flash-lite

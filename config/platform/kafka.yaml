@@ -1,0 +1,6 @@
+kafka:
+  broker: localhost:9092
+  task_topic: tasks
+  result_topic: results
+  worker_group: worker-group
+  orchestrator_group: orchestrator-group
