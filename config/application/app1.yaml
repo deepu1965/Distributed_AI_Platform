@@ -3,3 +3,11 @@ app:
   name: research-brief-app
   entry_point: main:app
   default_agent: research_brief_app
+  deployment:
+    logical_instances:
+      - id: strategy
+        default_agent: research_brief_app
+        physical_instances: 2
+      - id: analysis
+        default_agent: research_brief_app
+        physical_instances: 1

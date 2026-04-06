@@ -203,6 +203,51 @@ python system/packager/packager.py --app-id app1
 | tasks | master.py | worker.py |
 | results | worker.py | master.py |
 
+### Application runtime Kafka channels
+
+Each application task now creates scoped channels for intra-app communication:
+
+- `app.<app_id>.li.<logical_instance_id>.pi.<physical_instance_id>.task.<task_id>.orchestrator.agent.req`
+- `app.<app_id>.li.<logical_instance_id>.pi.<physical_instance_id>.task.<task_id>.orchestrator.agent.res`
+- `app.<app_id>.li.<logical_instance_id>.pi.<physical_instance_id>.task.<task_id>.orchestrator.tool.req`
+- `app.<app_id>.li.<logical_instance_id>.pi.<physical_instance_id>.task.<task_id>.orchestrator.tool.res`
+- `app.<app_id>.li.<logical_instance_id>.pi.<physical_instance_id>.task.<task_id>.agent.tool.req`
+- `app.<app_id>.li.<logical_instance_id>.pi.<physical_instance_id>.task.<task_id>.agent.tool.res`
+
+This enables Kafka-based communication for:
+
+- orchestration -> agents
+- orchestration -> tools
+- agents -> tools
+
+---
+
+## Deployment topology model
+
+The Hackathon 2 runtime/application model now supports topology-aware deployment:
+
+- Multiple logical instances per app.
+- Multiple physical instances per logical instance.
+
+Model fields:
+
+- `config/platform/runtime.yaml`
+  - `runtime.deployment.logical_instances`
+  - `runtime.deployment.physical_instances_per_logical`
+  - `runtime.deployment.task_timeout_s`
+  - `runtime.deployment.worker_startup_delay_s`
+- `config/application/<app>.yaml`
+  - `app.deployment.logical_instances[]`
+  - `id`
+  - `default_agent`
+  - `physical_instances`
+
+Task messages now carry:
+
+- `logical_instance_id`
+- `physical_instance_count`
+- `target_physical_instance`
+
 ### Task message
 ```json
 {

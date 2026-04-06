@@ -3,3 +3,11 @@ app:
   name: incident-triage-app
   entry_point: main:app
   default_agent: incident_triage_app
+  deployment:
+    logical_instances:
+      - id: incident-critical
+        default_agent: incident_triage_app
+        physical_instances: 2
+      - id: incident-standard
+        default_agent: incident_triage_app
+        physical_instances: 2

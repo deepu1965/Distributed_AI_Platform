@@ -3,3 +3,11 @@ app:
   name: modular-agent-app3
   entry_point: main:app
   default_agent: modular_app3
+  deployment:
+    logical_instances:
+      - id: planner
+        default_agent: modular_app3
+        physical_instances: 2
+      - id: general
+        default_agent: modular_app3
+        physical_instances: 1

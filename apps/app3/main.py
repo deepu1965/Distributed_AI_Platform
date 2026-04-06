@@ -1,5 +1,6 @@
 import os
 import sys
+import json
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, REPO_ROOT)
@@ -22,6 +23,7 @@ from apps.app3.modules.tools.search_tool import SearchTool
 
 app = AgentApp()
 MODEL_NAME = os.getenv("GEMINI_MODEL", "gemini-2.5-flash-lite")
+kafka_runtime = app.create_kafka_runtime("app3")
 
 model_registry = ModelRegistry(MODEL_NAME)
 search_tool = SearchTool()
@@ -47,6 +49,81 @@ orchestrator = Orchestrator(
 )
 
 
+def _task_router_agent(payload: str):
+    return orchestrator.router.route(payload)
+
+
+def _planner_agent(payload: str):
+    return planner_agent.run(payload)
+
+
+def _retrieval_agent(payload: str):
+    docs = kafka_runtime.agent_call_tool("search_tool", payload)
+    return model_registry.reranker.rerank(payload, docs)
+
+
+def _reasoning_agent(payload):
+    input_data = payload.get("input", "")
+    evidence = payload.get("evidence", [])
+    return reasoning_agent.run(input_data, evidence)
+
+
+def _execution_agent(payload):
+    input_data = payload.get("input", "")
+    reasoning_output = payload.get("reasoning", "")
+    api_result = kafka_runtime.agent_call_tool(
+        "api_tool",
+        {
+            "endpoint": "/v1/notify",
+            "payload": {
+                "request": input_data,
+                "summary": reasoning_output[:300],
+            },
+        },
+    )
+    prompt = (
+        "Create final response with sections: Plan, Key Evidence, Recommended Actions.\n\n"
+        f"Request: {input_data}\n"
+        f"Reasoning: {reasoning_output}\n"
+        f"Execution metadata: {api_result}"
+    )
+    return model_registry.llm.generate(prompt)
+
+
+kafka_runtime.register_agent_handler("task_router_agent", _task_router_agent)
+kafka_runtime.register_agent_handler("planner_agent", _planner_agent)
+kafka_runtime.register_agent_handler("retrieval_agent", _retrieval_agent)
+kafka_runtime.register_agent_handler("reasoning_agent", _reasoning_agent)
+kafka_runtime.register_agent_handler("execution_agent", _execution_agent)
+
+
+def _search_tool_handler(payload):
+    return search_tool.run(payload)
+
+
+def _calculator_tool_handler(payload):
+    return calculator_tool.run(payload)
+
+
+def _database_tool_handler(payload):
+    return database_tool.run(payload)
+
+
+def _api_tool_handler(payload):
+    if isinstance(payload, dict):
+        endpoint = payload.get("endpoint", "/v1/mock")
+        body = payload.get("payload", {})
+        return api_tool.run(endpoint, body)
+    return api_tool.run("/v1/mock", {"payload": payload})
+
+
+kafka_runtime.register_tool_handler("search_tool", _search_tool_handler)
+kafka_runtime.register_tool_handler("calculator_tool", _calculator_tool_handler)
+kafka_runtime.register_tool_handler("database_tool", _database_tool_handler)
+kafka_runtime.register_tool_handler("api_tool", _api_tool_handler)
+kafka_runtime.start()
+
+
 @app.tool("search_tool")
 def search_tool_api(query: str):
     return search_tool.run(query)
@@ -64,13 +141,21 @@ def database_tool_api(key: str):
 
 @app.tool("api_tool")
 def api_tool_api(payload: str):
+    if payload and payload.startswith("{"):
+        try:
+            parsed = json.loads(payload)
+            endpoint = parsed.get("endpoint", "/v1/mock")
+            body = parsed.get("payload", {})
+            return api_tool.run(endpoint, body)
+        except Exception:
+            pass
     return api_tool.run("/v1/mock", {"payload": payload})
 
 
 @app.agent("modular_app3")
 class ModularApp3Agent:
     def run(self, input_data: str) -> str:
-        result = orchestrator.run(input_data)
+        result = orchestrator.run(input_data, kafka_runtime=kafka_runtime)
         route = result["route"]
         workflow = result["workflow"]
         plan = "\n".join(f"{idx + 1}. {step}" for idx, step in enumerate(workflow["plan"]))

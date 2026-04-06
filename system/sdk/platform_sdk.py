@@ -1,6 +1,8 @@
 import argparse
 import sys
 
+from .kafka_app_runtime import KafkaAppRuntime
+
 class AgentApp:
     def __init__(self):
         self.agents = {}
@@ -54,3 +56,6 @@ class AgentApp:
 
     def list_tools(self):
         return list(self.tools.keys())
+
+    def create_kafka_runtime(self, app_id: str) -> KafkaAppRuntime:
+        return KafkaAppRuntime.from_env(app_id)

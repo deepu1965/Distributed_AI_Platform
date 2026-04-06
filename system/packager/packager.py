@@ -93,6 +93,14 @@ def normalize_manifest(raw_config, app_id):
 
     # runtime
     manifest["runtime"] = app_data.get("runtime", "executable")
+
+    deployment = app_data.get("deployment", {})
+    manifest["deployment"] = {
+        "logical_instances": deployment.get(
+            "logical_instances",
+            [{"id": "default", "default_agent": app_data.get("default_agent", "planner"), "physical_instances": 1}],
+        )
+    }
     manifest["packaged_at"] = time.time()
 
     return manifest

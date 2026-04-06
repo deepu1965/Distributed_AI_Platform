@@ -4,8 +4,13 @@ import subprocess
 import sys
 import time
 import shutil
+from glob import glob
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+sys.path.insert(0, ROOT)
+
+from system.runtime.deployment import resolve_app_deployment, resolve_platform_runtime
 
 
 def _docker_compose_cmd():
@@ -76,10 +81,37 @@ def run_in_new_terminal(title, cmd):
         subprocess.Popen(["start", "cmd", "/k", full_cmd], shell=True)
 
 
+def _discover_apps():
+    app_ids = set()
+    for cfg in glob(os.path.join(ROOT, "config", "application", "*.yaml")):
+        app_ids.add(os.path.splitext(os.path.basename(cfg))[0])
+    for cfg in glob(os.path.join(ROOT, "apps", "*", "app.yaml")):
+        app_ids.add(os.path.basename(os.path.dirname(cfg)))
+    return sorted(app_ids)
+
+
+def _resolve_worker_count():
+    runtime_cfg = resolve_platform_runtime()
+    app_ids = _discover_apps()
+    if not app_ids:
+        return runtime_cfg["logical_instances"] * runtime_cfg["physical_instances_per_logical"]
+
+    total = 0
+    for app_id in app_ids:
+        deployment = resolve_app_deployment(app_id)
+        for logical_instance in deployment["logical_instances"]:
+            total += int(logical_instance.get("physical_instances", 1))
+    return max(total, 1)
+
+
 def main():
     print("=" * 50)
     print("  Distributed Agent Platform - Launcher")
     print("=" * 50)
+
+    runtime_cfg = resolve_platform_runtime()
+    startup_delay_s = runtime_cfg["worker_startup_delay_s"]
+    worker_count = _resolve_worker_count()
 
     print("\n[1/4] Starting Kafka...")
     compose_cmd = _docker_compose_cmd()
@@ -93,17 +125,11 @@ def main():
     print("      Waiting 8s for Kafka to be ready...")
     time.sleep(8)
 
-    print("[2/4] Starting Worker 1...")
-    run_in_new_terminal("Worker-1", "python system/worker/worker.py")
-    time.sleep(1)
-
-    print("[3/4] Starting Worker 2...")
-    run_in_new_terminal("Worker-2", "python system/worker/worker.py")
-    time.sleep(1)
-
-    print("[4/4] Starting Worker 3...")
-    run_in_new_terminal("Worker-3", "python system/worker/worker.py")
-    time.sleep(2)
+    print(f"[2/4] Starting workers from deployment model: {worker_count} process(es)...")
+    for worker_idx in range(worker_count):
+        label = worker_idx + 1
+        run_in_new_terminal(f"Worker-{label}", "python system/worker/worker.py")
+        time.sleep(startup_delay_s)
 
     print("\n[5/5] Starting Master Node...")
     run_in_new_terminal("Master", "uvicorn system.orchestrator.master:app --host 0.0.0.0 --port 8000")

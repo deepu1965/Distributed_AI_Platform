@@ -5,6 +5,34 @@ from .tools import build_response_prompt, get_runbook_for_severity, normalize_se
 
 def register_app2(app, model_name: str):
     model_client = AIModelClient(model_name)
+    kafka_runtime = app.create_kafka_runtime("app2")
+
+    def severity_classifier_agent(payload: str) -> str:
+        return normalize_severity(model_client.classify_severity(payload))
+
+    def response_drafter_agent(payload: str) -> str:
+        prompt = (
+            "You are an incident response coordinator node. "
+            "Using the content below, produce: "
+            "(1) internal action checklist and (2) customer-facing update.\n\n"
+            f"{payload}"
+        )
+        return model_client.generate(prompt)
+
+    def runbook_tool(payload: str) -> str:
+        return get_runbook_for_severity(payload)
+
+    def compose_incident_prompt_tool(payload) -> str:
+        incident_text = payload.get("incident_text", "")
+        severity = normalize_severity(payload.get("severity", "low"))
+        runbook = payload.get("runbook") or get_runbook_for_severity(severity)
+        return build_response_prompt(incident_text, severity, runbook)
+
+    kafka_runtime.register_agent_handler("severity_classifier_agent", severity_classifier_agent)
+    kafka_runtime.register_agent_handler("response_drafter_agent", response_drafter_agent)
+    kafka_runtime.register_tool_handler("runbook_tool", runbook_tool)
+    kafka_runtime.register_tool_handler("compose_incident_prompt_tool", compose_incident_prompt_tool)
+    kafka_runtime.start()
 
     @app.tool("classify_incident")
     def classify_incident_tool(incident_text: str) -> str:
@@ -33,7 +61,7 @@ def register_app2(app, model_name: str):
     @app.agent("incident_triage_app")
     class IncidentTriageApp:
         def run(self, input_data: str) -> str:
-            workflow = run_incident_workflow(model_client, input_data)
+            workflow = run_incident_workflow(model_client, input_data, kafka_runtime)
             severity = workflow["severity"]
             runbook = workflow["runbook"]
             draft = workflow["draft"]

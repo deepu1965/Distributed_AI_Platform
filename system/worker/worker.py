@@ -7,11 +7,17 @@ import uuid
 
 from kafka import KafkaConsumer, KafkaProducer
 
-KAFKA_BROKER = "localhost:9092"
-TASK_TOPIC = "tasks"
-RESULT_TOPIC = "results"
+from system.runtime.deployment import resolve_platform_runtime
+
+runtime_cfg = resolve_platform_runtime()
+KAFKA_BROKER = os.environ.get("KAFKA_BROKER", runtime_cfg["kafka_broker"])
+TASK_TOPIC = runtime_cfg["task_topic"]
+RESULT_TOPIC = runtime_cfg["result_topic"]
+WORKER_GROUP = runtime_cfg["worker_group"]
 
 WORKER_ID = "worker-" + str(uuid.uuid4())[:5].upper()
+WORKER_LOGICAL_INSTANCE_ID = os.environ.get("WORKER_LOGICAL_INSTANCE_ID", "")
+WORKER_PHYSICAL_INSTANCE_ID = int(os.environ.get("WORKER_PHYSICAL_INSTANCE_ID", "0") or 0)
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 consumer = KafkaConsumer(
@@ -19,7 +25,7 @@ consumer = KafkaConsumer(
     bootstrap_servers=KAFKA_BROKER,
     value_deserializer=lambda m: json.loads(m.decode("utf-8")),
     auto_offset_reset="earliest",
-    group_id="worker-group",
+    group_id=WORKER_GROUP,
 )
 
 producer = KafkaProducer(
@@ -61,14 +67,24 @@ def execute_task(task):
     app_id = task.get("app_id")
     agent_name = task.get("agent", "planner")
     input_data = task.get("input", "")
+    logical_instance_id = task.get("logical_instance_id", "default")
+    physical_instance_id = int(task.get("target_physical_instance", 1) or 1)
+    task_id = task.get("task_id", "")
 
     if not app_id:
         return "ERROR: Missing required task field: app_id"
 
+    process_env = os.environ.copy()
+    process_env["KAFKA_BROKER"] = KAFKA_BROKER
+    process_env["LOGICAL_INSTANCE_ID"] = logical_instance_id
+    process_env["PHYSICAL_INSTANCE_ID"] = str(physical_instance_id)
+    if task_id:
+        process_env["TASK_ID"] = task_id
+
     main_py_path = _resolve_main_py_path(app_id)
     if main_py_path:
         py_cmd = [sys.executable, main_py_path, "--agent", agent_name, "--input", input_data]
-        py_res = subprocess.run(py_cmd, capture_output=True, text=True)
+        py_res = subprocess.run(py_cmd, capture_output=True, text=True, env=process_env)
         if py_res.returncode == 0:
             return py_res.stdout.strip()
 
@@ -77,7 +93,7 @@ def execute_task(task):
         executable_path = _resolve_binary_path(app_id)
         if executable_path:
             exe_cmd = [executable_path, "--agent", agent_name, "--input", input_data]
-            exe_res = subprocess.run(exe_cmd, capture_output=True, text=True)
+            exe_res = subprocess.run(exe_cmd, capture_output=True, text=True, env=process_env)
             if exe_res.returncode == 0:
                 return exe_res.stdout.strip()
 
@@ -92,7 +108,7 @@ def execute_task(task):
     executable_path = _resolve_binary_path(app_id)
     if executable_path:
         exe_cmd = [executable_path, "--agent", agent_name, "--input", input_data]
-        exe_res = subprocess.run(exe_cmd, capture_output=True, text=True)
+        exe_res = subprocess.run(exe_cmd, capture_output=True, text=True, env=process_env)
         if exe_res.returncode == 0:
             return exe_res.stdout.strip()
 
@@ -114,9 +130,12 @@ def main():
     for message in consumer:
         task = message.value
         task_id = task.get("task_id", "unknown")
+
         print(
             f"\n[{WORKER_ID}] Task received: {task_id[:8]}... "
-            f"app='{task.get('app_id')}' agent='{task.get('agent')}'"
+            f"app='{task.get('app_id')}' agent='{task.get('agent')}' "
+            f"li='{task.get('logical_instance_id', 'default')}' "
+            f"pi={task.get('target_physical_instance', 1)}/{task.get('physical_instance_count', 1)}"
         )
 
         start = time.time()
@@ -132,6 +151,8 @@ def main():
             "task_id": task_id,
             "output": output,
             "worker_id": WORKER_ID,
+            "logical_instance_id": task.get("logical_instance_id", "default"),
+            "physical_instance_id": task.get("target_physical_instance", 1),
             "elapsed_s": elapsed,
             "status": status,
         }
