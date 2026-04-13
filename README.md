@@ -91,6 +91,12 @@ python orchestrator/master.py
 python scripts/launch.py
 ```
 
+or 
+
+```bash
+uvicorn system.scripts.upload_api:app --host 0.0.0.0 --port 8001 --reload
+```
+
 ---
 
 ## Test apps via curl (WSL/Linux)
