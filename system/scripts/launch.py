@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import argparse
 import os
 import subprocess
 import sys
@@ -104,16 +105,68 @@ def _resolve_worker_count():
     return max(total, 1)
 
 
-def main():
+def _compose_up(build: bool):
+    compose_cmd = _docker_compose_cmd()
+    cmd = [*compose_cmd, "-f", "infra/docker-compose.yml", "up"]
+    if build:
+        cmd.append("--build")
+    cmd.append("-d")
+    subprocess.run(cmd, cwd=ROOT, check=True)
+
+
+def _compose_down():
+    compose_cmd = _docker_compose_cmd()
+    subprocess.run([
+        *compose_cmd,
+        "-f",
+        "infra/docker-compose.yml",
+        "down",
+    ], cwd=ROOT, check=True)
+
+
+def _compose_ps():
+    compose_cmd = _docker_compose_cmd()
+    subprocess.run([
+        *compose_cmd,
+        "-f",
+        "infra/docker-compose.yml",
+        "ps",
+    ], cwd=ROOT, check=True)
+
+
+def _print_access_summary():
+    print("\nAccess endpoints:")
+    print("  - Master API   : http://localhost:8000")
+    print("  - Upload UI/API: http://localhost:8001")
+    print("\nUpload + package + run flow:")
+    print("  1) Open http://localhost:8001")
+    print("  2) Upload app zip with 'Package executable after upload' enabled")
+    print("  3) Run app from the same UI or call POST /run-app")
+
+
+def launch_docker(build: bool):
     print("=" * 50)
-    print("  Distributed Agent Platform - Launcher")
+    print("  Distributed Agent Platform - Docker Launcher")
+    print("=" * 50)
+
+    print("\n[1/2] Starting full docker stack...")
+    _compose_up(build=build)
+
+    print("[2/2] Current container status...")
+    _compose_ps()
+    _print_access_summary()
+
+
+def launch_local():
+    print("=" * 50)
+    print("  Distributed Agent Platform - Local Launcher")
     print("=" * 50)
 
     runtime_cfg = resolve_platform_runtime()
     startup_delay_s = runtime_cfg["worker_startup_delay_s"]
     worker_count = _resolve_worker_count()
 
-    print("\n[1/4] Starting Kafka...")
+    print("\n[1/4] Starting Kafka infra only...")
     compose_cmd = _docker_compose_cmd()
     subprocess.run([
         *compose_cmd,
@@ -121,7 +174,9 @@ def main():
         "infra/docker-compose.yml",
         "up",
         "-d",
-    ], cwd=ROOT)
+        "zookeeper",
+        "kafka",
+    ], cwd=ROOT, check=True)
     print("      Waiting 8s for Kafka to be ready...")
     time.sleep(8)
 
@@ -131,13 +186,43 @@ def main():
         run_in_new_terminal(f"Worker-{label}", "python system/worker/worker.py")
         time.sleep(startup_delay_s)
 
-    print("\n[5/5] Starting Master Node...")
+    print("\n[3/4] Starting Master Node...")
     run_in_new_terminal("Master", "uvicorn system.orchestrator.master:app --host 0.0.0.0 --port 8000")
 
-    print(
-        "\nAll nodes launched.\n"
-        f"To stop Kafka: {' '.join(compose_cmd)} -f infra/docker-compose.yml down"
+    print("\n[4/4] Starting Upload API...")
+    run_in_new_terminal("Upload-API", "uvicorn system.scripts.upload_api:app --host 0.0.0.0 --port 8001")
+    _print_access_summary()
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Launch distributed platform in docker or local mode")
+    parser.add_argument(
+        "--mode",
+        choices=["docker", "local"],
+        default="docker",
+        help="Launch mode. docker starts full stack in containers; local starts python workers/master and docker Kafka.",
     )
+    parser.add_argument(
+        "--no-build",
+        action="store_true",
+        help="Skip docker image rebuild in docker mode.",
+    )
+    parser.add_argument(
+        "--down",
+        action="store_true",
+        help="Stop docker stack and exit.",
+    )
+    args = parser.parse_args()
+
+    if args.down:
+        _compose_down()
+        print("Docker stack stopped.")
+        return
+
+    if args.mode == "docker":
+        launch_docker(build=not args.no_build)
+    else:
+        launch_local()
 
 
 if __name__ == "__main__":

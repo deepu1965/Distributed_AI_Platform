@@ -10,13 +10,16 @@
 #   GET  /              → serves the upload UI (upload.html)
 #   GET  /apps          → lists existing app names
 #   GET  /apps/status   → app dashboard status + active count
-#   POST /upload-app    → validates and deploys a zipped app (+ optional packaging)
+#   POST /upload-app    → validates, deploys, and packages a zipped app
+#   POST /submit-app    → submit task and return task_id
+#   GET  /task-result/{task_id} → fetch result by task_id
 #   POST /run-app       → submit task to master and return result
 # ─────────────────────────────────────────────
 
 import json
 import os
 import shutil
+import subprocess
 import tempfile
 import time
 import urllib.error
@@ -34,6 +37,7 @@ REPO_ROOT = os.path.dirname(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 )
 MASTER_API_URL = os.environ.get("MASTER_API_URL", "http://localhost:8000").rstrip("/")
+COMPOSE_FILE = os.path.join(REPO_ROOT, "infra", "docker-compose.yml")
 
 app = FastAPI(title="Distributed Agent Platform — App Uploader")
 
@@ -43,6 +47,112 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+def _docker_compose_cmd():
+    if shutil.which("docker"):
+        probe = subprocess.run(
+            ["docker", "compose", "version"],
+            cwd=REPO_ROOT,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        if probe.returncode == 0:
+            return ["docker", "compose"]
+
+    if shutil.which("docker-compose"):
+        return ["docker-compose"]
+
+    return None
+
+
+def _runtime_start(build: bool = False):
+    compose_cmd = _docker_compose_cmd()
+    if not compose_cmd:
+        return {
+            "status": "error",
+            "detail": "Docker compose is not available on this host",
+        }
+
+    cmd = [*compose_cmd, "-f", COMPOSE_FILE, "up"]
+    if build:
+        cmd.append("--build")
+    cmd.append("-d")
+
+    proc = subprocess.run(cmd, cwd=REPO_ROOT, capture_output=True, text=True)
+    if proc.returncode != 0:
+        return {
+            "status": "error",
+            "detail": proc.stderr.strip() or proc.stdout.strip() or "Failed to start runtime",
+        }
+    return {
+        "status": "ok",
+        "detail": "Runtime started",
+    }
+
+
+def _runtime_stop():
+    compose_cmd = _docker_compose_cmd()
+    if not compose_cmd:
+        return {
+            "status": "error",
+            "detail": "Docker compose is not available on this host",
+        }
+
+    proc = subprocess.run(
+        [*compose_cmd, "-f", COMPOSE_FILE, "down"],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+    )
+    if proc.returncode != 0:
+        return {
+            "status": "error",
+            "detail": proc.stderr.strip() or proc.stdout.strip() or "Failed to stop runtime",
+        }
+    return {
+        "status": "ok",
+        "detail": "Runtime stopped",
+    }
+
+
+def _runtime_services_status():
+    compose_cmd = _docker_compose_cmd()
+    if not compose_cmd:
+        return {
+            "docker_available": False,
+            "services_running": [],
+            "detail": "Docker compose is not available on this host",
+        }
+
+    proc = subprocess.run(
+        [*compose_cmd, "-f", COMPOSE_FILE, "ps", "--services", "--status", "running"],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+    )
+    if proc.returncode != 0:
+        return {
+            "docker_available": True,
+            "services_running": [],
+            "detail": proc.stderr.strip() or proc.stdout.strip() or "Unable to fetch service status",
+        }
+
+    services = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+    return {
+        "docker_available": True,
+        "services_running": services,
+        "detail": "ok",
+    }
+
+
+def _is_master_reachable() -> bool:
+    req = urllib.request.Request(f"{MASTER_API_URL}/openapi.json", method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=3) as res:
+            return res.status == 200
+    except Exception:
+        return False
 
 
 # ── Serve UI ─────────────────────────────────
@@ -82,11 +192,84 @@ async def apps_status():
         )
 
     active_count = sum(1 for row in app_rows if row["active"])
+    runtime_status = _runtime_services_status()
     return {
         "apps": app_rows,
         "active_count": active_count,
         "total_count": len(app_rows),
         "master_api_url": MASTER_API_URL,
+        "master_reachable": _is_master_reachable(),
+        "runtime": runtime_status,
+    }
+
+
+class RuntimeStartRequest(BaseModel):
+    build: bool = False
+
+
+class PackageAppRequest(BaseModel):
+    app_name: str
+
+
+@app.get("/runtime/status")
+async def runtime_status():
+    status_info = _runtime_services_status()
+    status_info["master_api_url"] = MASTER_API_URL
+    status_info["master_reachable"] = _is_master_reachable()
+    return status_info
+
+
+@app.post("/runtime/start")
+async def runtime_start(request: RuntimeStartRequest):
+    result = _runtime_start(build=request.build)
+    if result.get("status") != "ok":
+        raise HTTPException(status_code=500, detail=result.get("detail", "Failed to start runtime"))
+
+    # Give orchestrator a short warm-up window before status checks.
+    time.sleep(2)
+    return {
+        "status": "started",
+        "master_api_url": MASTER_API_URL,
+        "master_reachable": _is_master_reachable(),
+        "runtime": _runtime_services_status(),
+    }
+
+
+@app.post("/runtime/stop")
+async def runtime_stop():
+    result = _runtime_stop()
+    if result.get("status") != "ok":
+        raise HTTPException(status_code=500, detail=result.get("detail", "Failed to stop runtime"))
+    return {
+        "status": "stopped",
+    }
+
+
+@app.post("/package-app")
+async def package_app(request: PackageAppRequest):
+    app_name = request.app_name.strip().lower()
+    if not app_name:
+        raise HTTPException(status_code=400, detail="app_name is required")
+
+    if app_name not in _list_app_names():
+        raise HTTPException(status_code=404, detail=f"App '{app_name}' not found")
+
+    try:
+        binary_path, manifest_path = package(app_name)
+    except SystemExit as exc:
+        raise HTTPException(
+            status_code=500,
+            detail=(
+                f"Packaging failed for '{app_name}'. "
+                f"Packager exited with code: {exc.code}"
+            ),
+        )
+
+    return {
+        "status": "packaged",
+        "app_name": app_name,
+        "binary_path": binary_path,
+        "manifest_path": manifest_path,
     }
 
 
@@ -96,7 +279,6 @@ async def apps_status():
 async def upload_app(
     app_name: str = Form(...),
     zip_file: UploadFile = File(...),
-    package_executable: bool = Form(False),
 ):
     # ── 1. Basic format validation ────────────
     app_name = app_name.strip().lower()
@@ -184,29 +366,28 @@ async def upload_app(
                 files_deployed.append(f"apps/{app_name}/{item}/")
 
     package_info = {
-        "requested": package_executable,
-        "status": "skipped",
+        "requested": True,
+        "status": "pending",
         "binary_path": None,
         "manifest_path": None,
     }
 
-    if package_executable:
-        try:
-            binary_path, manifest_path = package(app_name)
-            package_info = {
-                "requested": True,
-                "status": "done",
-                "binary_path": binary_path,
-                "manifest_path": manifest_path,
-            }
-        except SystemExit as exc:
-            raise HTTPException(
-                status_code=500,
-                detail=(
-                    f"App uploaded, but packaging failed for '{app_name}'. "
-                    f"Packager exited with code: {exc.code}"
-                ),
-            )
+    try:
+        binary_path, manifest_path = package(app_name)
+        package_info = {
+            "requested": True,
+            "status": "done",
+            "binary_path": binary_path,
+            "manifest_path": manifest_path,
+        }
+    except SystemExit as exc:
+        raise HTTPException(
+            status_code=500,
+            detail=(
+                f"App uploaded, but packaging failed for '{app_name}'. "
+                f"Packager exited with code: {exc.code}"
+            ),
+        )
 
     return JSONResponse(
         status_code=201,
@@ -226,6 +407,73 @@ class RunAppRequest(BaseModel):
     agent: str | None = None
     entry_point: str | None = None
     timeout_s: int = 45
+
+
+class SubmitAppRequest(BaseModel):
+    app_name: str
+    input: str
+    agent: str | None = None
+    entry_point: str | None = None
+    timeout_s: int = 60
+
+
+@app.post("/submit-app")
+async def submit_app(request: SubmitAppRequest):
+    app_name = request.app_name.strip().lower()
+    if not app_name:
+        raise HTTPException(status_code=400, detail="app_name is required")
+
+    if app_name not in _list_app_names():
+        raise HTTPException(status_code=404, detail=f"App '{app_name}' not found")
+
+    cfg = _read_app_config_safe(app_name)
+    app_cfg = cfg.get("app", cfg)
+    agent = request.agent or app_cfg.get("default_agent", "planner")
+    entry_point = request.entry_point or app_cfg.get("entry_point", "main:app")
+
+    submit_payload = {
+        "app_id": app_name,
+        "entry_point": entry_point,
+        "agent": agent,
+        "input": request.input,
+    }
+
+    if not _is_master_reachable():
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                f"Master API is not reachable at {MASTER_API_URL}. "
+                "Start docker services for master/workers and retry."
+            ),
+        )
+
+    submit_res = _http_post_json(f"{MASTER_API_URL}/submit", submit_payload)
+    task_id = submit_res.get("task_id")
+    if not task_id:
+        raise HTTPException(status_code=502, detail="Master submit did not return task_id")
+
+    deadline = time.time() + max(1, request.timeout_s)
+    while time.time() < deadline:
+        result = _http_get_json(f"{MASTER_API_URL}/result/{task_id}")
+        if result.get("status") != "pending or not found":
+            return {
+                "status": "done",
+                "task_id": task_id,
+                "app_name": app_name,
+                "agent": agent,
+                "entry_point": entry_point,
+                "result": result,
+            }
+        time.sleep(0.5)
+
+    return {
+        "status": "timeout",
+        "task_id": task_id,
+        "app_name": app_name,
+        "agent": agent,
+        "entry_point": entry_point,
+        "detail": "Task submitted, but timed out waiting for result.",
+    }
 
 
 @app.post("/run-app")
@@ -248,6 +496,15 @@ async def run_app(request: RunAppRequest):
         "agent": agent,
         "input": request.input,
     }
+
+    if not _is_master_reachable():
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                f"Master API is not reachable at {MASTER_API_URL}. "
+                "Start docker services for master/workers and retry."
+            ),
+        )
 
     submit_res = _http_post_json(f"{MASTER_API_URL}/submit", submit_payload)
     task_id = submit_res.get("task_id")
@@ -272,6 +529,28 @@ async def run_app(request: RunAppRequest):
         "agent": agent,
         "status": "timeout",
         "detail": "Task submitted, but timed out waiting for result.",
+    }
+
+
+@app.get("/task-result/{task_id}")
+async def task_result(task_id: str):
+    task_id = task_id.strip()
+    if not task_id:
+        raise HTTPException(status_code=400, detail="task_id is required")
+
+    if not _is_master_reachable():
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                f"Master API is not reachable at {MASTER_API_URL}. "
+                "Start docker services for master/workers and retry."
+            ),
+        )
+
+    result = _http_get_json(f"{MASTER_API_URL}/result/{task_id}")
+    return {
+        "task_id": task_id,
+        "result": result,
     }
 
 

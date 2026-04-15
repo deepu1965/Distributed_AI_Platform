@@ -5,8 +5,6 @@
 # Stop: docker compose -f infra/docker-compose.yml down
 # ─────────────────────────────────────────────
 
-version: "3.8"
-
 services:
   zookeeper:
     image: confluentinc/cp-zookeeper:7.4.0
@@ -23,10 +21,114 @@ services:
     depends_on:
       - zookeeper
     ports:
-      - "9092:9092"
+      - "29092:29092"
     environment:
       KAFKA_BROKER_ID: 1
       KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
-      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092,PLAINTEXT_HOST://0.0.0.0:29092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,PLAINTEXT_HOST://localhost:29092
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+
+  master:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    container_name: ias-master
+    depends_on:
+      - kafka
+    environment:
+      KAFKA_BROKER: kafka:9092
+      TASK_TOPIC: ${TASK_TOPIC:-tasks}
+      RESULT_TOPIC: ${RESULT_TOPIC:-results}
+      ORCHESTRATOR_GROUP: ${ORCHESTRATOR_GROUP:-orchestrator-group}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash-lite}
+    command: ["uvicorn", "system.orchestrator.master:app", "--host", "0.0.0.0", "--port", "8000"]
+    restart: unless-stopped
+    volumes:
+      - ..:/app
+    ports:
+      - "8000:8000"
+
+  worker_1:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    container_name: ias-worker-1
+    depends_on:
+      - kafka
+      - master
+    environment:
+      KAFKA_BROKER: kafka:9092
+      TASK_TOPIC: ${TASK_TOPIC:-tasks}
+      RESULT_TOPIC: ${RESULT_TOPIC:-results}
+      WORKER_GROUP: ${WORKER_GROUP:-worker-group}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash-lite}
+    command: ["python", "system/worker/worker.py"]
+    restart: unless-stopped
+    volumes:
+      - ..:/app
+
+  worker_2:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    container_name: ias-worker-2
+    depends_on:
+      - kafka
+      - master
+    environment:
+      KAFKA_BROKER: kafka:9092
+      TASK_TOPIC: ${TASK_TOPIC:-tasks}
+      RESULT_TOPIC: ${RESULT_TOPIC:-results}
+      WORKER_GROUP: ${WORKER_GROUP:-worker-group}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash-lite}
+    command: ["python", "system/worker/worker.py"]
+    restart: unless-stopped
+    volumes:
+      - ..:/app
+
+  worker_3:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    container_name: ias-worker-3
+    depends_on:
+      - kafka
+      - master
+    environment:
+      KAFKA_BROKER: kafka:9092
+      TASK_TOPIC: ${TASK_TOPIC:-tasks}
+      RESULT_TOPIC: ${RESULT_TOPIC:-results}
+      WORKER_GROUP: ${WORKER_GROUP:-worker-group}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash-lite}
+    command: ["python", "system/worker/worker.py"]
+    restart: unless-stopped
+    volumes:
+      - ..:/app
+
+  upload_api:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    container_name: ias-upload-api
+    depends_on:
+      - master
+    environment:
+      MASTER_API_URL: http://master:8000
+      KAFKA_BROKER: kafka:9092
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash-lite}
+    command: ["uvicorn", "system.scripts.upload_api:app", "--host", "0.0.0.0", "--port", "8001"]
+    profiles:
+      - upload-ui
+    volumes:
+      - ..:/app
+    ports:
+      - "8001:8001"

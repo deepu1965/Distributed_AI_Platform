@@ -1,0 +1,18 @@
+{
+  "app_id": "ex",
+  "name": "research-brief-app",
+  "entry_point": "main:app",
+  "runtime": "executable",
+  "deployment": {
+    "logical_instances": [
+      {
+        "id": "default",
+        "default_agent": "research_brief_app",
+        "physical_instances": 1
+      }
+    ]
+  },
+  "packaged_at": 1776108661.6124604,
+  "binary_path": "/home/akmal-ali/3rd_year/sem6/ias/hack2/IAS_Hack2/dist/ex_app",
+  "binary_size_bytes": 34009704
+}

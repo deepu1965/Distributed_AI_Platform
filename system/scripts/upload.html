@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>App Upload + Runtime Console</title>
+  <title>App Upload + Run Console</title>
   <style>
     body { font-family: Arial, sans-serif; margin: 24px; background: #0b1020; color: #e8ecff; }
     .card { background: #131a32; border: 1px solid #27325f; border-radius: 10px; padding: 16px; margin-bottom: 16px; }
@@ -32,11 +32,6 @@
       <label>Zip File</label>
       <input id="zipFile" type="file" accept=".zip" required />
 
-      <label>
-        <input id="packageExecutable" type="checkbox" style="width:auto;margin-right:8px;" />
-        Package executable after upload
-      </label>
-
       <button type="submit">Upload App</button>
     </form>
     <div id="uploadResult" class="mono"></div>
@@ -60,8 +55,8 @@
     </table>
   </div>
 
-  <div class="card">
-    <h2>Run App from UI</h2>
+    <div class="card">
+      <h2>Submit App Task</h2>
     <div class="row">
       <div>
         <label>App</label>
@@ -74,7 +69,7 @@
     </div>
     <label>Input</label>
     <textarea id="runInput" rows="5" placeholder="Describe what you want the app to do"></textarea>
-    <button id="runAppBtn">Run App</button>
+      <button id="runAppBtn">Submit Task</button>
     <div id="runResult" class="mono"></div>
   </div>
 
@@ -96,7 +91,7 @@
       const total = data.total_count || 0;
 
       document.getElementById('appSummary').textContent =
-        `Active apps: ${active}/${total}\nMaster API: ${data.master_api_url}`;
+        `Active apps: ${active}/${total}\nMaster API: ${data.master_api_url}\nMaster Reachable: ${data.master_reachable ? 'yes' : 'no'}`;
 
       const table = document.getElementById('appsTable');
       table.innerHTML = '';
@@ -130,7 +125,6 @@
         const fd = new FormData();
         fd.append('app_name', document.getElementById('appName').value.trim());
         fd.append('zip_file', document.getElementById('zipFile').files[0]);
-        fd.append('package_executable', document.getElementById('packageExecutable').checked ? 'true' : 'false');
 
         const data = await api('/upload-app', { method: 'POST', body: fd });
         result.textContent = JSON.stringify(data, null, 2);
@@ -148,18 +142,17 @@
 
     document.getElementById('runAppBtn').addEventListener('click', async () => {
       const out = document.getElementById('runResult');
-      out.textContent = 'Submitting task...';
+        out.textContent = 'Submitting task and waiting for result...';
       try {
         const payload = {
           app_name: document.getElementById('runAppName').value,
           input: document.getElementById('runInput').value,
-          timeout_s: 60
         };
 
         const agent = document.getElementById('runAgent').value.trim();
         if (agent) payload.agent = agent;
 
-        const data = await api('/run-app', {
+          const data = await api('/submit-app', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload)
@@ -167,7 +160,7 @@
 
         out.textContent = JSON.stringify(data, null, 2);
       } catch (err) {
-        out.textContent = `Run failed: ${err.message}`;
+          out.textContent = `Submit failed: ${err.message}`;
       }
     });
 

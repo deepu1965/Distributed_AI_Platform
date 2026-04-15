@@ -67,34 +67,132 @@ Optional model override (default is Gemini 2.5 Flash-Lite):
 $env:GEMINI_MODEL="gemini-2.5-flash-lite"
 ```
 
+For Docker-based runs, copy `.env.example` to `.env` and set values there.
+
+---
+
+## Run (Dockerized full platform)
+
+This starts Kafka, orchestrator, and 3 workers in Docker.
+Run `upload_api` locally with uvicorn.
+
+```bash
+docker compose -f infra/docker-compose.yml up --build -d zookeeper kafka master worker_1 worker_2 worker_3
+```
+
+Fast alternatives:
+
+```bash
+# start without rebuild
+docker compose -f infra/docker-compose.yml up -d zookeeper kafka master worker_1 worker_2 worker_3
+
+# stop stack
+docker compose -f infra/docker-compose.yml down
+```
+
+Start Upload API locally:
+
+```bash
+export MASTER_API_URL="http://localhost:8000"
+uvicorn system.scripts.upload_api:app --host 0.0.0.0 --port 8001 --reload
+```
+
+Check status:
+
+```bash
+docker compose -f infra/docker-compose.yml ps
+```
+
+Access points:
+
+- Master Orchestrator API: `http://localhost:8000`
+- Upload/UI API: `http://localhost:8001`
+- Kafka host listener: `localhost:29092`
+
+Stop everything:
+
+```bash
+docker compose -f infra/docker-compose.yml down
+```
+
+Detailed runtime variable matrix and capability coverage:
+
+- `docs/docker_runtime_guide.md`
+
+### Upload ZIP, package, and run on demand
+
+1. Open `http://localhost:8001`
+1. In **Upload App ZIP** provide app name + zip file
+1. Upload will automatically package the app
+1. Click **Submit Task** to get a `task_id`
+1. Use **Fetch Result by Task ID** in the UI to retrieve output
+
+This works alongside Docker because `master` and `workers` share the same mounted project workspace.
+
 ---
 
 ## Run (manual — 4 terminals)
 
 ```bash
 # Terminal 1 — Kafka
-docker compose -f infra/docker-compose.yml up -d
+docker compose -f infra/docker-compose.yml up -d zookeeper kafka
 
 # Terminal 2 — Worker 1
-python worker/worker.py
+python system/worker/worker.py
 
 # Terminal 3 — Worker 2
-python worker/worker.py
+python system/worker/worker.py
 
 # Terminal 4 — Master
-python orchestrator/master.py
+python system/orchestrator/master.py
 ```
 
 ## Run (one command)
 
 ```bash
-python scripts/launch.py
+docker compose -f infra/docker-compose.yml up --build -d zookeeper kafka master worker_1 worker_2 worker_3
 ```
 
-or 
+## Upload API first workflow (as requested)
+
+Start with Docker (recommended):
 
 ```bash
+docker compose -f infra/docker-compose.yml up --build -d zookeeper kafka master worker_1 worker_2 worker_3
+```
+
+Then start upload API locally:
+
+```bash
+export MASTER_API_URL="http://localhost:8000"
 uvicorn system.scripts.upload_api:app --host 0.0.0.0 --port 8001 --reload
+```
+
+Then open `http://localhost:8001` and do:
+
+1. **Upload App ZIP** -> upload your zip app
+1. Packaging happens automatically after upload
+1. **Submit Task** -> gets task id
+1. **Fetch Result by Task ID** -> retrieves result
+
+Equivalent API calls:
+
+```bash
+# Upload zip (optionally package immediately)
+curl -X POST http://localhost:8001/upload-app \
+  -F "app_name=myapp" \
+  -F "zip_file=@/path/to/myapp.zip"
+
+# Submit task and get task_id
+curl -X POST http://localhost:8001/submit-app \
+  -H "Content-Type: application/json" \
+  -d '{"app_name":"myapp", "input":"hello"}'
+
+# Fetch result by task_id
+curl http://localhost:8001/task-result/<task_id>
+
+# Stop docker stack when done
+docker compose -f infra/docker-compose.yml down
 ```
 
 ---
