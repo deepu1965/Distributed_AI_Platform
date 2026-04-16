@@ -43,7 +43,14 @@ services:
       KAFKA_BROKER: kafka:9092
       TASK_TOPIC: ${TASK_TOPIC:-tasks}
       RESULT_TOPIC: ${RESULT_TOPIC:-results}
+      TASK_TOPIC_PARTITIONS: ${TASK_TOPIC_PARTITIONS:-6}
+      RESULT_TOPIC_PARTITIONS: ${RESULT_TOPIC_PARTITIONS:-3}
+      KAFKA_TOPIC_REPLICATION_FACTOR: ${KAFKA_TOPIC_REPLICATION_FACTOR:-1}
       ORCHESTRATOR_GROUP: ${ORCHESTRATOR_GROUP:-orchestrator-group}
+      PLATFORM_AUTH_ENABLED: ${PLATFORM_AUTH_ENABLED:-true}
+      PLATFORM_AUTH_USERNAME: ${PLATFORM_AUTH_USERNAME:-admin}
+      PLATFORM_AUTH_PASSWORD: ${PLATFORM_AUTH_PASSWORD:-admin123}
+      PLATFORM_TOKEN_TTL_S: ${PLATFORM_TOKEN_TTL_S:-3600}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash-lite}
     command: ["uvicorn", "system.orchestrator.master:app", "--host", "0.0.0.0", "--port", "8000"]
@@ -123,6 +130,8 @@ services:
     environment:
       MASTER_API_URL: http://master:8000
       KAFKA_BROKER: kafka:9092
+      PLATFORM_AUTH_ENABLED: ${PLATFORM_AUTH_ENABLED:-true}
+      MASTER_API_BEARER_TOKEN: ${MASTER_API_BEARER_TOKEN:-}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash-lite}
     command: ["uvicorn", "system.scripts.upload_api:app", "--host", "0.0.0.0", "--port", "8001"]

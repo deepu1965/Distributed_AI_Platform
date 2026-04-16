@@ -78,6 +78,7 @@ This bootstrap script does all of the following:
 - creates virtual environment at `.venv` and installs requirements
 - packages all apps into `dist/` executables
 - starts platform stack (`zookeeper`, `kafka`, `master`, `worker_1`, `worker_2`, `worker_3`, `upload_api`)
+- auto-recovers once from legacy docker-compose recreate errors by running `down --remove-orphans` and retrying `up`
 
 Quick health check after bootstrap:
 
@@ -244,6 +245,36 @@ Access points:
 - Upload/UI API: `http://localhost:8001`
 - Kafka host listener: `localhost:29092`
 
+### Security and logging
+
+Platform APIs now support token-based authentication.
+
+- `POST /auth/login` on both master and upload API (upload API proxies to master)
+- protected endpoints require `Authorization: Bearer <token>`
+
+Default credentials (override with env vars in compose):
+
+- username: `admin`
+- password: `admin123`
+
+Relevant environment variables:
+
+- `PLATFORM_AUTH_ENABLED` (default: `true`)
+- `PLATFORM_AUTH_USERNAME` (default: `admin`)
+- `PLATFORM_AUTH_PASSWORD` (default: `admin123`)
+- `PLATFORM_TOKEN_TTL_S` (default: `3600`)
+- `LOG_LEVEL` (default: `INFO`)
+
+Quick auth example:
+
+```bash
+TOKEN=$(curl -sS -X POST http://localhost:8000/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"username":"admin","password":"admin123"}' | python3 -c 'import sys,json; print(json.load(sys.stdin)["access_token"])')
+
+curl -sS http://localhost:8000/auth/validate -H "Authorization: Bearer ${TOKEN}"
+```
+
 Stop everything:
 
 ```bash
@@ -312,12 +343,18 @@ Equivalent API calls:
 
 ```bash
 # Upload zip (packaging is automatic)
+TOKEN=$(curl -sS -X POST http://localhost:8001/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"username":"admin","password":"admin123"}' | python3 -c 'import sys,json; print(json.load(sys.stdin)["access_token"])')
+
 curl -X POST http://localhost:8001/upload-app \
+  -H "Authorization: Bearer ${TOKEN}" \
   -F "app_name=myapp" \
   -F "zip_file=@/path/to/myapp.zip"
 
 # Submit task and wait for result
 curl -X POST http://localhost:8001/submit-app \
+  -H "Authorization: Bearer ${TOKEN}" \
   -H "Content-Type: application/json" \
   -d '{"app_name":"myapp", "input":"hello", "timeout_s":60}'
 
@@ -331,10 +368,17 @@ docker compose -f infra/docker-compose.yml down
 
 Once master and workers are running, submit tasks to `/submit` and fetch output from `/result/{task_id}`.
 
+```bash
+TOKEN=$(curl -sS -X POST http://localhost:8000/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"username":"admin","password":"admin123"}' | python3 -c 'import sys,json; print(json.load(sys.stdin)["access_token"])')
+```
+
 ### Submit app1 (research brief)
 
 ```bash
 curl -X POST http://localhost:8000/submit \
+  -H "Authorization: Bearer ${TOKEN}" \
   -H "Content-Type: application/json" \
   -d '{
     "app_id":"app1",
@@ -348,6 +392,7 @@ curl -X POST http://localhost:8000/submit \
 
 ```bash
 curl -X POST http://localhost:8000/submit \
+  -H "Authorization: Bearer ${TOKEN}" \
   -H "Content-Type: application/json" \
   -d '{
     "app_id":"app2",
@@ -366,14 +411,14 @@ Each submit response returns:
 Use the exact `task_id` from submit response:
 
 ```bash
-curl http://localhost:8000/result/<task_id>
+curl -H "Authorization: Bearer ${TOKEN}" http://localhost:8000/result/<task_id>
 ```
 
 If still running, poll until result appears:
 
 ```bash
 while true; do
-  R=$(curl -s http://localhost:8000/result/<task_id>)
+  R=$(curl -s -H "Authorization: Bearer ${TOKEN}" http://localhost:8000/result/<task_id>)
   echo "$R"
   echo "$R" | grep -q '"status":"pending or not found"' || break
   sleep 1
@@ -411,6 +456,8 @@ Team 2 is responsible for the **FastAPI Orchestrator Layer** and the **Applicati
 
 ### 1. Orchestrator API (`system/orchestrator/master.py`)
 The Orchestrator acts as the "brain" and the active REST API gateway of the platform. Instead of blocking operations locally, it interacts with worker nodes asynchronously via Kafka.
+* **POST `/auth/login`**: Authenticates platform users and returns a bearer token.
+* **GET `/auth/validate`**: Validates bearer tokens for API clients.
 * **POST `/submit`**: Accepts a JSON payload containing the task instructions (`app_id`, `entry_point`, `agent`, `input`). Internally generates a `task_id` and publishes the request via a `KafkaProducer` to the `tasks` topic.
 * **Background Listener**: A daemonized consumer reads continuously from the `results` topic to capture finished outputs and store them in an in-memory state dictionary (`_results`).
 * **GET `/result/{task_id}`**: Fast endpoint that queries the `_results` dictionary, either popping the final result if complete, or returning `status: "pending"` otherwise.
@@ -426,6 +473,8 @@ curl http://localhost:8000/health
 ```
 
 Look at `status`, `kafka_connected`, `uptime_s`, and `pending_results`.
+
+`/submit` and `/result/{task_id}` are token-protected when `PLATFORM_AUTH_ENABLED=true`.
 
 **How to run standalone:**
 ```bash
@@ -449,6 +498,13 @@ python system/packager/packager.py --app-id app1
 |-------|----------|----------|
 | tasks | master.py | worker.py |
 | results | worker.py | master.py |
+
+Partition defaults (configurable in compose env):
+
+- `TASK_TOPIC_PARTITIONS=6`
+- `RESULT_TOPIC_PARTITIONS=3`
+
+Master performs partition-aware routing to align logical/physical instance targeting with Kafka partitions.
 
 ### Application runtime Kafka channels
 
@@ -494,6 +550,8 @@ Task messages now carry:
 - `logical_instance_id`
 - `physical_instance_count`
 - `target_physical_instance`
+- `partition`
+- `route_key`
 
 ### Task message
 ```json
@@ -523,9 +581,9 @@ Task messages now carry:
 
 > "We built a distributed agent execution platform.
 > Developers define agents using our SDK.
-> The master node routes tasks via Kafka.
+> The master node routes tasks via Kafka with token-protected APIs.
 > Multiple worker nodes execute agents independently and return results.
-> Kafka automatically load-balances tasks across workers —
+> Partition-aware routing improves load spread and scaling behavior across workers.
 > scaling is just running another `python worker.py`."
 
 ---

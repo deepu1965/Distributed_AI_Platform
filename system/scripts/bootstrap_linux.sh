@@ -312,7 +312,11 @@ start_platform() {
   up_args+=("${services[@]}")
 
   log "Starting platform services: ${services[*]}"
-  compose_run "${up_args[@]}"
+  if ! compose_run "${up_args[@]}"; then
+    log "Initial compose startup failed. Attempting cleanup and one retry..."
+    compose_run -f "${COMPOSE_FILE}" down --remove-orphans || true
+    compose_run "${up_args[@]}"
+  fi
 
   log "Current service status"
   compose_run -f "${COMPOSE_FILE}" ps

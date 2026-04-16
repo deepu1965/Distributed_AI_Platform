@@ -1,1 +1,2 @@
 google-genai>=1.7.0
+kafka-python

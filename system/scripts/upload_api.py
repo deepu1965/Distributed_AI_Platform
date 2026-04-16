@@ -17,6 +17,7 @@
 # ─────────────────────────────────────────────
 
 import json
+import logging
 import os
 from urllib.parse import urlparse, urlunparse
 import shutil
@@ -27,7 +28,7 @@ import urllib.error
 import urllib.request
 import zipfile
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel
@@ -39,8 +40,16 @@ REPO_ROOT = os.path.dirname(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 )
 MASTER_API_URL = os.environ.get("MASTER_API_URL", "http://localhost:8000").rstrip("/")
+AUTH_ENABLED = os.environ.get("PLATFORM_AUTH_ENABLED", "true").strip().lower() in {"1", "true", "yes", "on"}
+STATIC_MASTER_BEARER_TOKEN = os.environ.get("MASTER_API_BEARER_TOKEN", "").strip()
 MASTER_API_URL_CANDIDATES = []
 COMPOSE_FILE = os.path.join(REPO_ROOT, "infra", "docker-compose.yml")
+
+logging.basicConfig(
+    level=os.environ.get("LOG_LEVEL", "INFO").upper(),
+    format="%(asctime)s %(levelname)s %(name)s %(message)s",
+)
+logger = logging.getLogger("upload_api")
 
 app = FastAPI(title="Distributed Agent Platform — App Uploader")
 
@@ -278,6 +287,52 @@ class PackageAppRequest(BaseModel):
     app_name: str
 
 
+class LoginRequest(BaseModel):
+    username: str
+    password: str
+
+
+def _parse_bearer_token(authorization: str | None) -> str:
+    if not authorization:
+        return ""
+    prefix = "bearer "
+    lowered = authorization.lower()
+    if not lowered.startswith(prefix):
+        return ""
+    return authorization[len(prefix):].strip()
+
+
+def _authorization_headers(token: str | None = None) -> dict:
+    auth_token = (token or "").strip() or STATIC_MASTER_BEARER_TOKEN
+    if not auth_token:
+        return {}
+    return {"Authorization": f"Bearer {auth_token}"}
+
+
+def _require_upload_auth(authorization: str | None = Header(default=None)) -> dict:
+    if not AUTH_ENABLED:
+        return {"username": "auth-disabled"}
+
+    token = _parse_bearer_token(authorization)
+    if not token:
+        raise HTTPException(status_code=401, detail="Missing bearer token")
+
+    master_api_url = _require_master_api_url()
+    _http_get_json(f"{master_api_url}/auth/validate", headers=_authorization_headers(token))
+    return {"token": token}
+
+
+@app.post("/auth/login")
+async def auth_login(request: LoginRequest):
+    master_api_url = _require_master_api_url()
+    response = _http_post_json(
+        f"{master_api_url}/auth/login",
+        {"username": request.username, "password": request.password},
+    )
+    logger.info("auth login proxied for user=%s", request.username)
+    return response
+
+
 @app.get("/runtime/status")
 async def runtime_status():
     status_info = _runtime_services_status()
@@ -289,7 +344,7 @@ async def runtime_status():
 
 
 @app.post("/runtime/start")
-async def runtime_start(request: RuntimeStartRequest):
+async def runtime_start(request: RuntimeStartRequest, _session: dict = Depends(_require_upload_auth)):
     result = _runtime_start(build=request.build)
     if result.get("status") != "ok":
         raise HTTPException(status_code=500, detail=result.get("detail", "Failed to start runtime"))
@@ -307,7 +362,7 @@ async def runtime_start(request: RuntimeStartRequest):
 
 
 @app.post("/runtime/stop")
-async def runtime_stop():
+async def runtime_stop(_session: dict = Depends(_require_upload_auth)):
     result = _runtime_stop()
     if result.get("status") != "ok":
         raise HTTPException(status_code=500, detail=result.get("detail", "Failed to stop runtime"))
@@ -317,7 +372,7 @@ async def runtime_stop():
 
 
 @app.post("/package-app")
-async def package_app(request: PackageAppRequest):
+async def package_app(request: PackageAppRequest, _session: dict = Depends(_require_upload_auth)):
     app_name = request.app_name.strip().lower()
     if not app_name:
         raise HTTPException(status_code=400, detail="app_name is required")
@@ -350,6 +405,7 @@ async def package_app(request: PackageAppRequest):
 async def upload_app(
     app_name: str = Form(...),
     zip_file: UploadFile = File(...),
+    _session: dict = Depends(_require_upload_auth),
 ):
     # ── 1. Basic format validation ────────────
     app_name = app_name.strip().lower()
@@ -497,7 +553,7 @@ class SubmitAppRequest(BaseModel):
 
 
 @app.post("/submit-app")
-async def submit_app(request: SubmitAppRequest):
+async def submit_app(request: SubmitAppRequest, session: dict = Depends(_require_upload_auth)):
     app_name = request.app_name.strip().lower()
     if not app_name:
         raise HTTPException(status_code=400, detail="app_name is required")
@@ -519,14 +575,21 @@ async def submit_app(request: SubmitAppRequest):
 
     master_api_url = _require_master_api_url()
 
-    submit_res = _http_post_json(f"{master_api_url}/submit", submit_payload)
+    submit_res = _http_post_json(
+        f"{master_api_url}/submit",
+        submit_payload,
+        headers=_authorization_headers(session.get("token")),
+    )
     task_id = submit_res.get("task_id")
     if not task_id:
         raise HTTPException(status_code=502, detail="Master submit did not return task_id")
 
     deadline = time.time() + max(1, request.timeout_s)
     while time.time() < deadline:
-        result = _http_get_json(f"{master_api_url}/result/{task_id}")
+        result = _http_get_json(
+            f"{master_api_url}/result/{task_id}",
+            headers=_authorization_headers(session.get("token")),
+        )
         if result.get("status") != "pending or not found":
             return {
                 "status": "done",
@@ -549,7 +612,7 @@ async def submit_app(request: SubmitAppRequest):
 
 
 @app.post("/run-app")
-async def run_app(request: RunAppRequest):
+async def run_app(request: RunAppRequest, session: dict = Depends(_require_upload_auth)):
     app_name = request.app_name.strip().lower()
     if not app_name:
         raise HTTPException(status_code=400, detail="app_name is required")
@@ -571,14 +634,21 @@ async def run_app(request: RunAppRequest):
 
     master_api_url = _require_master_api_url()
 
-    submit_res = _http_post_json(f"{master_api_url}/submit", submit_payload)
+    submit_res = _http_post_json(
+        f"{master_api_url}/submit",
+        submit_payload,
+        headers=_authorization_headers(session.get("token")),
+    )
     task_id = submit_res.get("task_id")
     if not task_id:
         raise HTTPException(status_code=502, detail="Master submit did not return task_id")
 
     deadline = time.time() + max(1, request.timeout_s)
     while time.time() < deadline:
-        result = _http_get_json(f"{master_api_url}/result/{task_id}")
+        result = _http_get_json(
+            f"{master_api_url}/result/{task_id}",
+            headers=_authorization_headers(session.get("token")),
+        )
         if result.get("status") != "pending or not found":
             return {
                 "task_id": task_id,
@@ -598,14 +668,17 @@ async def run_app(request: RunAppRequest):
 
 
 @app.get("/task-result/{task_id}")
-async def task_result(task_id: str):
+async def task_result(task_id: str, session: dict = Depends(_require_upload_auth)):
     task_id = task_id.strip()
     if not task_id:
         raise HTTPException(status_code=400, detail="task_id is required")
 
     master_api_url = _require_master_api_url()
 
-    result = _http_get_json(f"{master_api_url}/result/{task_id}")
+    result = _http_get_json(
+        f"{master_api_url}/result/{task_id}",
+        headers=_authorization_headers(session.get("token")),
+    )
     return {
         "task_id": task_id,
         "result": result,
@@ -695,13 +768,16 @@ def _resolve_executable_path(app_name: str):
     return None
 
 
-def _http_post_json(url: str, payload: dict):
+def _http_post_json(url: str, payload: dict, headers: dict | None = None):
     body = json.dumps(payload).encode("utf-8")
+    request_headers = {"Content-Type": "application/json"}
+    if headers:
+        request_headers.update(headers)
     req = urllib.request.Request(
         url,
         data=body,
         method="POST",
-        headers={"Content-Type": "application/json"},
+        headers=request_headers,
     )
     try:
         with urllib.request.urlopen(req, timeout=15) as res:
@@ -713,8 +789,8 @@ def _http_post_json(url: str, payload: dict):
         raise HTTPException(status_code=502, detail=f"Master request failed: {exc}")
 
 
-def _http_get_json(url: str):
-    req = urllib.request.Request(url, method="GET")
+def _http_get_json(url: str, headers: dict | None = None):
+    req = urllib.request.Request(url, method="GET", headers=headers or {})
     try:
         with urllib.request.urlopen(req, timeout=15) as res:
             return json.loads(res.read().decode("utf-8"))
