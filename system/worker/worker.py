@@ -13,9 +13,10 @@ runtime_cfg = resolve_platform_runtime()
 KAFKA_BROKER = os.environ.get("KAFKA_BROKER", runtime_cfg["kafka_broker"])
 TASK_TOPIC = runtime_cfg["task_topic"]
 RESULT_TOPIC = runtime_cfg["result_topic"]
-WORKER_GROUP = runtime_cfg["worker_group"]
+WORKER_GROUP = os.environ.get("WORKER_GROUP", runtime_cfg["worker_group"])
 
 WORKER_ID = "worker-" + str(uuid.uuid4())[:5].upper()
+WORKER_APP_ID = os.environ.get("WORKER_APP_ID", "").strip().lower()
 WORKER_LOGICAL_INSTANCE_ID = os.environ.get("WORKER_LOGICAL_INSTANCE_ID", "")
 WORKER_PHYSICAL_INSTANCE_ID = int(os.environ.get("WORKER_PHYSICAL_INSTANCE_ID", "0") or 0)
 ALLOW_MAIN_PY_FALLBACK = os.environ.get("ALLOW_MAIN_PY_FALLBACK", "false").strip().lower() in {
@@ -70,6 +71,18 @@ def _resolve_main_py_path(app_id):
     if os.path.exists(main_py):
         return main_py
     return None
+
+
+def _should_process_task(task: dict) -> bool:
+    if WORKER_APP_ID and task.get("app_id", "").strip().lower() != WORKER_APP_ID:
+        return False
+    if WORKER_LOGICAL_INSTANCE_ID:
+        if task.get("logical_instance_id", "default") != WORKER_LOGICAL_INSTANCE_ID:
+            return False
+    if WORKER_PHYSICAL_INSTANCE_ID:
+        if int(task.get("target_physical_instance", 1) or 1) != WORKER_PHYSICAL_INSTANCE_ID:
+            return False
+    return True
 
 
 def execute_task(task):
@@ -151,6 +164,9 @@ def main():
     for message in consumer:
         task = message.value
         task_id = task.get("task_id", "unknown")
+
+        if not _should_process_task(task):
+            continue
 
         print(
             f"\n[{WORKER_ID}] Task received: {task_id[:8]}... "
