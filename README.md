@@ -1,5 +1,7 @@
 # Distributed Agent Platform — MVP
 
+[![Executable First Smoke](https://github.com/lokabhiramchintada/IAS_Hack2/actions/workflows/executable-first-smoke.yml/badge.svg)](https://github.com/lokabhiramchintada/IAS_Hack2/actions/workflows/executable-first-smoke.yml)
+
 ## Project structure
 
 ```
@@ -50,6 +52,68 @@ distributed-agent-platform/
 
 ## Setup
 
+### Fresh Clone (recommended)
+
+For a new Linux laptop:
+
+1. Clone this repository and enter it.
+1. Run bootstrap with UI enabled:
+
+```bash
+bash system/scripts/bootstrap_linux.sh --with-upload-ui
+```
+
+1. Wait for the script to finish, then open `http://localhost:8001`.
+
+If Docker group membership was newly added by bootstrap, log out/in once and run this fast re-start command:
+
+```bash
+bash system/scripts/bootstrap_linux.sh --skip-os-packages --skip-docker --skip-project-deps --skip-package-apps --with-upload-ui --no-build
+```
+
+This bootstrap script does all of the following:
+
+- installs base OS packages (python, pip, build tools, curl, git)
+- installs Docker + Docker Compose (if missing)
+- creates virtual environment at `.venv` and installs requirements
+- packages all apps into `dist/` executables
+- starts platform stack (`zookeeper`, `kafka`, `master`, `worker_1`, `worker_2`, `worker_3`, `upload_api`)
+
+Quick health check after bootstrap:
+
+```bash
+docker compose -f infra/docker-compose.yml ps
+curl -sS http://localhost:8001/runtime/status
+```
+
+Useful flags:
+
+```bash
+# skip service startup
+bash system/scripts/bootstrap_linux.sh --skip-platform-start
+
+# skip packaging if you only want environment + services
+bash system/scripts/bootstrap_linux.sh --skip-package-apps
+
+# start services without rebuilding images
+bash system/scripts/bootstrap_linux.sh --no-build
+```
+
+### CI status checks (required before merge)
+
+All PRs should have these checks passing:
+
+- `Executable First Smoke` (workflow in `.github/workflows/executable-first-smoke.yml`)
+- repository default checks configured by maintainers
+
+The `Executable First Smoke` workflow validates:
+
+- worker executable-first behavior is preserved
+- bootstrap script keeps required onboarding flags
+- syntax checks for worker/bootstrap stay green
+
+### Manual setup
+
 ```bash
 pip install -r requirements.txt
 ```
@@ -81,6 +145,9 @@ app:
 Workers automatically inject these values into app processes at run time.
 No manual `export` is required for normal UI-based runs.
 
+By default, workers run packaged executables from `dist/` first.
+Python `main.py` fallback is disabled unless `ALLOW_MAIN_PY_FALLBACK=true` is set.
+
 For Docker-based runs, copy `.env.example` to `.env` and set values there.
 
 ---
@@ -88,7 +155,7 @@ For Docker-based runs, copy `.env.example` to `.env` and set values there.
 ## Run (Dockerized full platform)
 
 This starts Kafka, orchestrator, and 3 workers in Docker.
-Run `upload_api` locally with uvicorn.
+Use this path if you are not using bootstrap.
 
 ```bash
 docker compose -f infra/docker-compose.yml up --build -d zookeeper kafka master worker_1 worker_2 worker_3
@@ -104,7 +171,7 @@ docker compose -f infra/docker-compose.yml up -d zookeeper kafka master worker_1
 docker compose -f infra/docker-compose.yml down
 ```
 
-Start Upload API locally:
+Start Upload API locally (only needed when `upload_api` is not started by bootstrap/compose profile):
 
 ```bash
 export MASTER_API_URL="http://localhost:8000"

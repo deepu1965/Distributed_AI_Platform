@@ -18,6 +18,7 @@
 
 import json
 import os
+from urllib.parse import urlparse, urlunparse
 import shutil
 import subprocess
 import tempfile
@@ -38,6 +39,7 @@ REPO_ROOT = os.path.dirname(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 )
 MASTER_API_URL = os.environ.get("MASTER_API_URL", "http://localhost:8000").rstrip("/")
+MASTER_API_URL_CANDIDATES = []
 COMPOSE_FILE = os.path.join(REPO_ROOT, "infra", "docker-compose.yml")
 
 app = FastAPI(title="Distributed Agent Platform — App Uploader")
@@ -148,12 +150,73 @@ def _runtime_services_status():
 
 
 def _is_master_reachable() -> bool:
-    req = urllib.request.Request(f"{MASTER_API_URL}/openapi.json", method="GET")
+    resolved = _resolve_master_api_url()
+    if not resolved:
+        return False
+
+    req = urllib.request.Request(f"{resolved}/openapi.json", method="GET")
     try:
         with urllib.request.urlopen(req, timeout=3) as res:
             return res.status == 200
     except Exception:
         return False
+
+
+def _replace_host(base_url: str, new_host: str) -> str:
+    parsed = urlparse(base_url)
+    host = parsed.hostname
+    if not host:
+        return base_url
+
+    netloc = parsed.netloc.replace(host, new_host, 1)
+    return urlunparse(parsed._replace(netloc=netloc)).rstrip("/")
+
+
+def _build_master_url_candidates(configured_url: str) -> list[str]:
+    parsed = urlparse(configured_url)
+    host = parsed.hostname
+
+    candidates = [configured_url.rstrip("/")]
+    if host == "master":
+        candidates.append(_replace_host(configured_url, "localhost"))
+        candidates.append(_replace_host(configured_url, "127.0.0.1"))
+    elif host in {"localhost", "127.0.0.1"}:
+        candidates.append(_replace_host(configured_url, "master"))
+
+    seen = set()
+    deduped = []
+    for candidate in candidates:
+        if candidate and candidate not in seen:
+            seen.add(candidate)
+            deduped.append(candidate)
+    return deduped
+
+
+def _resolve_master_api_url() -> str | None:
+    for candidate in MASTER_API_URL_CANDIDATES:
+        req = urllib.request.Request(f"{candidate}/openapi.json", method="GET")
+        try:
+            with urllib.request.urlopen(req, timeout=3) as res:
+                if res.status == 200:
+                    return candidate
+        except Exception:
+            continue
+    return None
+
+
+def _require_master_api_url() -> str:
+    resolved = _resolve_master_api_url()
+    if resolved:
+        return resolved
+
+    raise HTTPException(
+        status_code=503,
+        detail=(
+            "Master API is not reachable. Tried: "
+            f"{', '.join(MASTER_API_URL_CANDIDATES)}. "
+            "Start docker services for master/workers and retry."
+        ),
+    )
 
 
 # ── Serve UI ─────────────────────────────────
@@ -195,12 +258,14 @@ async def apps_status():
 
     active_count = sum(1 for row in app_rows if row["active"])
     runtime_status = _runtime_services_status()
+    resolved_master_api_url = _resolve_master_api_url()
     return {
         "apps": app_rows,
         "active_count": active_count,
         "total_count": len(app_rows),
-        "master_api_url": MASTER_API_URL,
-        "master_reachable": _is_master_reachable(),
+        "master_api_url": resolved_master_api_url or MASTER_API_URL,
+        "master_api_url_configured": MASTER_API_URL,
+        "master_reachable": bool(resolved_master_api_url),
         "runtime": runtime_status,
     }
 
@@ -216,8 +281,10 @@ class PackageAppRequest(BaseModel):
 @app.get("/runtime/status")
 async def runtime_status():
     status_info = _runtime_services_status()
-    status_info["master_api_url"] = MASTER_API_URL
-    status_info["master_reachable"] = _is_master_reachable()
+    resolved_master_api_url = _resolve_master_api_url()
+    status_info["master_api_url"] = resolved_master_api_url or MASTER_API_URL
+    status_info["master_api_url_configured"] = MASTER_API_URL
+    status_info["master_reachable"] = bool(resolved_master_api_url)
     return status_info
 
 
@@ -229,10 +296,12 @@ async def runtime_start(request: RuntimeStartRequest):
 
     # Give orchestrator a short warm-up window before status checks.
     time.sleep(2)
+    resolved_master_api_url = _resolve_master_api_url()
     return {
         "status": "started",
-        "master_api_url": MASTER_API_URL,
-        "master_reachable": _is_master_reachable(),
+        "master_api_url": resolved_master_api_url or MASTER_API_URL,
+        "master_api_url_configured": MASTER_API_URL,
+        "master_reachable": bool(resolved_master_api_url),
         "runtime": _runtime_services_status(),
     }
 
@@ -441,23 +510,16 @@ async def submit_app(request: SubmitAppRequest):
         "input": request.input,
     }
 
-    if not _is_master_reachable():
-        raise HTTPException(
-            status_code=503,
-            detail=(
-                f"Master API is not reachable at {MASTER_API_URL}. "
-                "Start docker services for master/workers and retry."
-            ),
-        )
+    master_api_url = _require_master_api_url()
 
-    submit_res = _http_post_json(f"{MASTER_API_URL}/submit", submit_payload)
+    submit_res = _http_post_json(f"{master_api_url}/submit", submit_payload)
     task_id = submit_res.get("task_id")
     if not task_id:
         raise HTTPException(status_code=502, detail="Master submit did not return task_id")
 
     deadline = time.time() + max(1, request.timeout_s)
     while time.time() < deadline:
-        result = _http_get_json(f"{MASTER_API_URL}/result/{task_id}")
+        result = _http_get_json(f"{master_api_url}/result/{task_id}")
         if result.get("status") != "pending or not found":
             return {
                 "status": "done",
@@ -500,23 +562,16 @@ async def run_app(request: RunAppRequest):
         "input": request.input,
     }
 
-    if not _is_master_reachable():
-        raise HTTPException(
-            status_code=503,
-            detail=(
-                f"Master API is not reachable at {MASTER_API_URL}. "
-                "Start docker services for master/workers and retry."
-            ),
-        )
+    master_api_url = _require_master_api_url()
 
-    submit_res = _http_post_json(f"{MASTER_API_URL}/submit", submit_payload)
+    submit_res = _http_post_json(f"{master_api_url}/submit", submit_payload)
     task_id = submit_res.get("task_id")
     if not task_id:
         raise HTTPException(status_code=502, detail="Master submit did not return task_id")
 
     deadline = time.time() + max(1, request.timeout_s)
     while time.time() < deadline:
-        result = _http_get_json(f"{MASTER_API_URL}/result/{task_id}")
+        result = _http_get_json(f"{master_api_url}/result/{task_id}")
         if result.get("status") != "pending or not found":
             return {
                 "task_id": task_id,
@@ -541,16 +596,9 @@ async def task_result(task_id: str):
     if not task_id:
         raise HTTPException(status_code=400, detail="task_id is required")
 
-    if not _is_master_reachable():
-        raise HTTPException(
-            status_code=503,
-            detail=(
-                f"Master API is not reachable at {MASTER_API_URL}. "
-                "Start docker services for master/workers and retry."
-            ),
-        )
+    master_api_url = _require_master_api_url()
 
-    result = _http_get_json(f"{MASTER_API_URL}/result/{task_id}")
+    result = _http_get_json(f"{master_api_url}/result/{task_id}")
     return {
         "task_id": task_id,
         "result": result,
@@ -646,6 +694,9 @@ def _http_get_json(url: str):
         raise HTTPException(status_code=exc.code, detail=f"Master error: {detail}")
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Master request failed: {exc}")
+
+
+MASTER_API_URL_CANDIDATES = _build_master_url_candidates(MASTER_API_URL)
 
 
 # ── CLI entrypoint ────────────────────────────

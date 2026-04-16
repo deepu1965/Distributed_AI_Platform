@@ -2,9 +2,19 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+COMPOSE_FILE="${REPO_ROOT}/infra/docker-compose.yml"
+
+INSTALL_OS_PACKAGES="true"
 INSTALL_DOCKER="true"
 INSTALL_PROJECT_DEPS="true"
+PACKAGE_APPS="true"
+START_PLATFORM="true"
+INCLUDE_UPLOAD_UI="false"
+BUILD_IMAGES="true"
 PYTHON_BIN="python3"
+VENV_DIR=".venv"
+
+APP_SERVICES=(zookeeper kafka master worker_1 worker_2 worker_3)
 
 log() {
   echo "[bootstrap] $*"
@@ -30,6 +40,10 @@ run_root() {
 parse_args() {
   while [[ $# -gt 0 ]]; do
     case "$1" in
+      --skip-os-packages)
+        INSTALL_OS_PACKAGES="false"
+        shift
+        ;;
       --skip-docker)
         INSTALL_DOCKER="false"
         shift
@@ -38,8 +52,28 @@ parse_args() {
         INSTALL_PROJECT_DEPS="false"
         shift
         ;;
+      --skip-package-apps)
+        PACKAGE_APPS="false"
+        shift
+        ;;
+      --skip-platform-start)
+        START_PLATFORM="false"
+        shift
+        ;;
+      --with-upload-ui)
+        INCLUDE_UPLOAD_UI="true"
+        shift
+        ;;
+      --no-build)
+        BUILD_IMAGES="false"
+        shift
+        ;;
       --python)
         PYTHON_BIN="$2"
+        shift 2
+        ;;
+      --venv-dir)
+        VENV_DIR="$2"
         shift 2
         ;;
       -h|--help)
@@ -47,9 +81,15 @@ parse_args() {
 Usage: bash system/scripts/bootstrap_linux.sh [options]
 
 Options:
+  --skip-os-packages    Skip OS package installation
   --skip-docker         Skip Docker installation
   --skip-project-deps   Skip venv creation and requirements install
+  --skip-package-apps   Skip executable packaging step
+  --skip-platform-start Skip docker compose startup (kafka/master/workers)
+  --with-upload-ui      Also start upload_api service (profile upload-ui)
+  --no-build            Start docker services without image rebuild
   --python <binary>     Python binary to use (default: python3)
+  --venv-dir <dir>      Virtual env directory (default: .venv)
   -h, --help            Show this help
 EOF
         exit 0
@@ -60,6 +100,33 @@ EOF
         ;;
     esac
   done
+}
+
+docker_can_run_without_sudo() {
+  docker info >/dev/null 2>&1
+}
+
+compose_run() {
+  if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
+    if docker_can_run_without_sudo; then
+      docker compose "$@"
+    else
+      run_root docker compose "$@"
+    fi
+    return
+  fi
+
+  if command -v docker-compose >/dev/null 2>&1; then
+    if docker_can_run_without_sudo; then
+      docker-compose "$@"
+    else
+      run_root docker-compose "$@"
+    fi
+    return
+  fi
+
+  echo "Docker Compose is not available. Install docker compose plugin or docker-compose." >&2
+  exit 1
 }
 
 detect_pkg_manager() {
@@ -155,11 +222,22 @@ install_docker() {
   fi
 }
 
+resolve_venv_path() {
+  if [[ "${VENV_DIR}" = /* ]]; then
+    echo "${VENV_DIR}"
+  else
+    echo "${REPO_ROOT}/${VENV_DIR}"
+  fi
+}
+
 setup_python_env() {
   if ! command -v "${PYTHON_BIN}" >/dev/null 2>&1; then
     echo "Python binary '${PYTHON_BIN}' not found." >&2
     exit 1
   fi
+
+  local venv_path
+  venv_path="$(resolve_venv_path)"
 
   cd "${REPO_ROOT}"
   if [[ ! -f "requirements.txt" ]]; then
@@ -167,31 +245,101 @@ setup_python_env() {
     return
   fi
 
-  if [[ ! -d "venv" ]]; then
-    log "Creating virtual environment at ${REPO_ROOT}/venv"
-    "${PYTHON_BIN}" -m venv venv
+  if [[ ! -d "${venv_path}" ]]; then
+    log "Creating virtual environment at ${venv_path}"
+    "${PYTHON_BIN}" -m venv "${venv_path}"
   fi
 
-  log "Upgrading pip/setuptools/wheel in venv"
-  venv/bin/python -m pip install --upgrade pip setuptools wheel
+  log "Upgrading pip/setuptools/wheel in ${venv_path}"
+  "${venv_path}/bin/python" -m pip install --upgrade pip setuptools wheel
 
   log "Installing root requirements.txt"
-  venv/bin/pip install -r requirements.txt
+  "${venv_path}/bin/pip" install -r requirements.txt
 
-  log "Environment ready. Activate with: source venv/bin/activate"
+  if [[ -f "apps/ex/requirements.txt" ]]; then
+    log "Installing apps/ex requirements"
+    "${venv_path}/bin/pip" install -r apps/ex/requirements.txt
+  fi
+
+  log "Environment ready. Activate with: source ${venv_path}/bin/activate"
+}
+
+package_apps() {
+  local venv_path
+  venv_path="$(resolve_venv_path)"
+
+  if [[ ! -x "${venv_path}/bin/python" ]]; then
+    log "Skipping packaging: Python environment not found at ${venv_path}"
+    return
+  fi
+
+  log "Packaging all discovered apps into dist/"
+  "${venv_path}/bin/python" "${REPO_ROOT}/system/scripts/build_and_run_apps.py" --skip-run
+}
+
+start_platform() {
+  local services=("${APP_SERVICES[@]}")
+  local compose_args=(-f "${COMPOSE_FILE}")
+  local up_args=()
+
+  if [[ "${INCLUDE_UPLOAD_UI}" == "true" ]]; then
+    compose_args+=(--profile upload-ui)
+    services+=(upload_api)
+  fi
+
+  up_args=("${compose_args[@]}" up)
+  if [[ "${BUILD_IMAGES}" == "true" ]]; then
+    up_args+=(--build)
+  fi
+  up_args+=(-d)
+  up_args+=("${services[@]}")
+
+  log "Starting platform services: ${services[*]}"
+  compose_run "${up_args[@]}"
+
+  log "Current service status"
+  compose_run -f "${COMPOSE_FILE}" ps
+}
+
+print_next_steps() {
+  local venv_path
+  venv_path="$(resolve_venv_path)"
+
+  cat <<EOF
+
+Bootstrap complete.
+
+Next commands:
+  source ${venv_path}/bin/activate
+
+Service URLs:
+  Master API:    http://localhost:8000
+  Upload API/UI: http://localhost:8001 (only if started with --with-upload-ui)
+
+Useful docker commands:
+  docker compose -f infra/docker-compose.yml ps
+  docker compose -f infra/docker-compose.yml down
+EOF
 }
 
 main() {
   parse_args "$@"
-  require_sudo
+
+  if [[ "${INSTALL_OS_PACKAGES}" == "true" || "${INSTALL_DOCKER}" == "true" ]]; then
+    require_sudo
+  fi
 
   log "Repository root: ${REPO_ROOT}"
-  local pkg_mgr
-  pkg_mgr="$(detect_pkg_manager)"
-  log "Detected package manager: ${pkg_mgr}"
 
-  log "Installing base OS packages..."
-  install_base_packages "$pkg_mgr"
+  if [[ "${INSTALL_OS_PACKAGES}" == "true" ]]; then
+    local pkg_mgr
+    pkg_mgr="$(detect_pkg_manager)"
+    log "Detected package manager: ${pkg_mgr}"
+    log "Installing base OS packages..."
+    install_base_packages "$pkg_mgr"
+  else
+    log "Skipping OS package installation"
+  fi
 
   if [[ "${INSTALL_DOCKER}" == "true" ]]; then
     install_docker
@@ -205,7 +353,19 @@ main() {
     log "Skipping project dependency install"
   fi
 
-  log "Bootstrap complete."
+  if [[ "${PACKAGE_APPS}" == "true" ]]; then
+    package_apps
+  else
+    log "Skipping app packaging"
+  fi
+
+  if [[ "${START_PLATFORM}" == "true" ]]; then
+    start_platform
+  else
+    log "Skipping platform startup"
+  fi
+
+  print_next_steps
 }
 
 main "$@"

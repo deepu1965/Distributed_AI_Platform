@@ -9,7 +9,7 @@ from system.sdk.platform_sdk import AgentApp
 
 try:
     from google import genai
-except Exception:
+except Exception:   
     genai = None
 
 app = AgentApp()

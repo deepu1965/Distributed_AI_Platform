@@ -18,6 +18,11 @@ WORKER_GROUP = runtime_cfg["worker_group"]
 WORKER_ID = "worker-" + str(uuid.uuid4())[:5].upper()
 WORKER_LOGICAL_INSTANCE_ID = os.environ.get("WORKER_LOGICAL_INSTANCE_ID", "")
 WORKER_PHYSICAL_INSTANCE_ID = int(os.environ.get("WORKER_PHYSICAL_INSTANCE_ID", "0") or 0)
+ALLOW_MAIN_PY_FALLBACK = os.environ.get("ALLOW_MAIN_PY_FALLBACK", "false").strip().lower() in {
+    "1",
+    "true",
+    "yes",
+}
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 consumer = KafkaConsumer(
@@ -86,31 +91,9 @@ def execute_task(task):
     for env_name, env_value in resolve_app_runtime_env(app_id).items():
         process_env[env_name] = env_value
 
-    main_py_path = _resolve_main_py_path(app_id)
-    if main_py_path:
-        py_cmd = [sys.executable, main_py_path, "--agent", agent_name, "--input", input_data]
-        py_res = subprocess.run(py_cmd, capture_output=True, text=True, env=process_env)
-        if py_res.returncode == 0:
-            return py_res.stdout.strip()
-
-        py_err = py_res.stderr.strip() or py_res.stdout.strip()
-
-        executable_path = _resolve_binary_path(app_id)
-        if executable_path:
-            exe_cmd = [executable_path, "--agent", agent_name, "--input", input_data]
-            exe_res = subprocess.run(exe_cmd, capture_output=True, text=True, env=process_env)
-            if exe_res.returncode == 0:
-                return exe_res.stdout.strip()
-
-            exe_err = exe_res.stderr.strip() or exe_res.stdout.strip()
-            return (
-                f"ERROR running app '{app_id}'. "
-                f"main.py failed: {py_err} | executable failed: {exe_err}"
-            )
-
-        return f"ERROR running app '{app_id}' via main.py: {py_err}"
-
     executable_path = _resolve_binary_path(app_id)
+    main_py_path = _resolve_main_py_path(app_id)
+
     if executable_path:
         exe_cmd = [executable_path, "--agent", agent_name, "--input", input_data]
         exe_res = subprocess.run(exe_cmd, capture_output=True, text=True, env=process_env)
@@ -118,11 +101,32 @@ def execute_task(task):
             return exe_res.stdout.strip()
 
         exe_err = exe_res.stderr.strip() or exe_res.stdout.strip()
+        if ALLOW_MAIN_PY_FALLBACK and main_py_path:
+            py_cmd = [sys.executable, main_py_path, "--agent", agent_name, "--input", input_data]
+            py_res = subprocess.run(py_cmd, capture_output=True, text=True, env=process_env)
+            if py_res.returncode == 0:
+                return py_res.stdout.strip()
+
+            py_err = py_res.stderr.strip() or py_res.stdout.strip()
+            return (
+                f"ERROR running app '{app_id}'. "
+                f"executable failed: {exe_err} | main.py fallback failed: {py_err}"
+            )
+
         return f"ERROR running executable '{os.path.basename(executable_path)}': {exe_err}"
 
+    if ALLOW_MAIN_PY_FALLBACK and main_py_path:
+        py_cmd = [sys.executable, main_py_path, "--agent", agent_name, "--input", input_data]
+        py_res = subprocess.run(py_cmd, capture_output=True, text=True, env=process_env)
+        if py_res.returncode == 0:
+            return py_res.stdout.strip()
+
+        py_err = py_res.stderr.strip() or py_res.stdout.strip()
+        return f"ERROR running app '{app_id}' via main.py fallback: {py_err}"
+
     return (
-        f"ERROR: App '{app_id}' has no runnable main.py or executable. "
-        f"Expected apps/{app_id}/main.py or dist/{app_id}_app(.exe)"
+        f"ERROR: No executable found for app '{app_id}'. "
+        f"Expected dist/{app_id}_app(.exe). Build it first with system/scripts/build_and_run_apps.py."
     )
 
 

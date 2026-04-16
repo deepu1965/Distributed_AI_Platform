@@ -1,0 +1,26 @@
+name: Executable First Smoke
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Syntax checks
+        run: |
+          python -m py_compile system/worker/worker.py
+          bash -n system/scripts/bootstrap_linux.sh
+
+      - name: Executable-first smoke checks
+        run: |
+          python system/scripts/ci_executable_first_smoke.py
