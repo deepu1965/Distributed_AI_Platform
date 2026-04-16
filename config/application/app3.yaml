@@ -12,4 +12,4 @@ app:
         physical_instances: 2
       - id: general
         default_agent: modular_app3
-        physical_instances: 1
+        physical_instances: 2

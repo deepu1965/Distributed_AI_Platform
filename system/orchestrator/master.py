@@ -289,6 +289,7 @@ class AppLifecycleManager:
         self._lock = threading.Lock()
         self._threads: Dict[str, threading.Thread] = {}
         self._processes: Dict[str, subprocess.Popen] = {}
+        self._cached_deployment: Optional[Dict[str, Any]] = None  # Cache deployment config once started
         self._monitor_thread = threading.Thread(target=self._monitor, daemon=True)
         self._monitor_thread.start()
 
@@ -334,7 +335,8 @@ class AppLifecycleManager:
                 time.sleep(1)  # Restart delay
 
     def _ensure_workers(self) -> None:
-        deployment = resolve_app_deployment(self.app_id)
+        # Use cached deployment config if available, otherwise read current config
+        deployment = self._cached_deployment or resolve_app_deployment(self.app_id)
         if not deployment:
             return
 
@@ -355,16 +357,20 @@ class AppLifecycleManager:
                     self._threads[worker_key] = thread
                     thread.start()
 
-            # Stop threads for removed workers
-            for worker_key in list(self._threads.keys()):
-                if worker_key not in desired_workers:
-                    self._threads.pop(worker_key, None)
-                    process = self._processes.pop(worker_key, None)
-                    if process and process.poll() is None:
-                        process.terminate()
-                        process.wait(timeout=5)
+            # Stop threads for removed workers (only if we have cached config - don't adjust running config)
+            if self._cached_deployment:
+                for worker_key in list(self._threads.keys()):
+                    if worker_key not in desired_workers:
+                        self._threads.pop(worker_key, None)
+                        process = self._processes.pop(worker_key, None)
+                        if process and process.poll() is None:
+                            process.terminate()
+                            process.wait(timeout=5)
 
     def ensure_started(self) -> Dict[str, Any]:
+        # Cache deployment config on first start to prevent changes during runtime
+        if self._cached_deployment is None:
+            self._cached_deployment = resolve_app_deployment(self.app_id)
         self._ensure_workers()
         return self.status()
 
