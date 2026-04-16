@@ -122,6 +122,38 @@ Configure app-specific API/runtime variables in each app config file:
 
 - `config/application/<app_id>.yaml`
 
+### App Descriptor Validator 
+
+What it is:
+
+- A standalone schema checker for app descriptor YAML files.
+- It validates required keys, app id format/consistency, and deployment logical instance rules.
+
+When to use it:
+
+- Before committing changes to `config/application/*.yaml`.
+- In CI/pre-merge checks.
+- Before packaging or demo runs to catch descriptor mistakes early.
+
+How to use it:
+
+```bash
+# Validate one app descriptor
+python -m system.validator.app_validator --app-id app1
+
+# Validate all app descriptors
+python -m system.validator.app_validator --all
+```
+
+Exit codes:
+
+- `0` = validation passed
+- `1` = one or more validation failures
+
+Note:
+
+- This validator is currently standalone (manual/CI use) and is not auto-invoked by upload runtime paths.
+
 Supported config patterns (all optional):
 
 ```yaml
