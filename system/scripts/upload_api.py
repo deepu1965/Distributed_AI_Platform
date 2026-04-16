@@ -762,8 +762,12 @@ def _resolve_executable_path(app_name: str):
             with open(manifest_path, "r", encoding="utf-8") as mf:
                 manifest = json.load(mf)
             path = manifest.get("binary_path")
-            if path and os.path.exists(path):
-                return path
+            if path:
+                # Handle both absolute and relative paths
+                if not os.path.isabs(path):
+                    path = os.path.join(REPO_ROOT, path)
+                if os.path.exists(path):
+                    return path
         except Exception:
             pass
 
