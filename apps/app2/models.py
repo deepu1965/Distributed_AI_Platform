@@ -11,6 +11,13 @@ class AIModelClient:
         self.model_name = model_name
 
     @staticmethod
+    def _format_model_error(exc: Exception) -> str:
+        msg = str(exc).lower()
+        if "429" in msg or "resource_exhausted" in msg or "quota" in msg or "rate" in msg:
+            return "[Gemini error fallback] quota_or_rate_limit_reached"
+        return "[Gemini error fallback] upstream_model_unavailable"
+
+    @staticmethod
     def _heuristic_severity(incident_text: str) -> str:
         text = (incident_text or "").lower()
 
@@ -62,7 +69,7 @@ class AIModelClient:
                 return response.text
             return str(response)
         except Exception as exc:
-            return f"[Gemini error fallback] {exc}"
+            return self._format_model_error(exc)
 
     def classify_severity(self, incident_text: str) -> str:
         prompt = (

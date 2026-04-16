@@ -16,6 +16,13 @@ app = AgentApp()
 MODEL_NAME = os.getenv("GEMINI_MODEL", "gemini-2.5-flash-lite")
 
 
+def _format_model_error(exc: Exception) -> str:
+    msg = str(exc).lower()
+    if "429" in msg or "resource_exhausted" in msg or "quota" in msg or "rate" in msg:
+        return "[Gemini error fallback] quota_or_rate_limit_reached"
+    return "[Gemini error fallback] upstream_model_unavailable"
+
+
 def _gemini_generate(prompt: str) -> str:
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
     if not api_key or genai is None:
@@ -31,7 +38,7 @@ def _gemini_generate(prompt: str) -> str:
             return response.text
         return str(response)
     except Exception as exc:
-        return f"[Gemini error fallback] {exc}"
+        return _format_model_error(exc)
 
 
 def _local_knowledge_search(query: str) -> List[str]:
