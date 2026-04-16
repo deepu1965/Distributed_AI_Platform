@@ -707,6 +707,62 @@ async def task_result(task_id: str, session: dict = Depends(_require_upload_auth
     }
 
 
+@app.get("/apps/{app_id}/lifecycle")
+async def get_app_lifecycle(app_id: str, session: dict = Depends(_require_upload_auth)):
+    app_id = app_id.strip().lower()
+    if not app_id:
+        raise HTTPException(status_code=400, detail="app_id is required")
+
+    if app_id not in _list_app_names():
+        raise HTTPException(status_code=404, detail=f"App '{app_id}' not found")
+
+    master_api_url = _require_master_api_url()
+
+    result = _http_get_json(
+        f"{master_api_url}/apps/{app_id}/lifecycle",
+        headers=_authorization_headers(session.get("token")),
+    )
+    return result
+
+
+@app.post("/apps/{app_id}/lifecycle/start")
+async def start_app_lifecycle(app_id: str, session: dict = Depends(_require_upload_auth)):
+    app_id = app_id.strip().lower()
+    if not app_id:
+        raise HTTPException(status_code=400, detail="app_id is required")
+
+    if app_id not in _list_app_names():
+        raise HTTPException(status_code=404, detail=f"App '{app_id}' not found")
+
+    master_api_url = _require_master_api_url()
+
+    result = _http_post_json(
+        f"{master_api_url}/apps/{app_id}/lifecycle/start",
+        {},
+        headers=_authorization_headers(session.get("token")),
+    )
+    return result
+
+
+@app.post("/apps/{app_id}/lifecycle/stop")
+async def stop_app_lifecycle(app_id: str, session: dict = Depends(_require_upload_auth)):
+    app_id = app_id.strip().lower()
+    if not app_id:
+        raise HTTPException(status_code=400, detail="app_id is required")
+
+    if app_id not in _list_app_names():
+        raise HTTPException(status_code=404, detail=f"App '{app_id}' not found")
+
+    master_api_url = _require_master_api_url()
+
+    result = _http_post_json(
+        f"{master_api_url}/apps/{app_id}/lifecycle/stop",
+        {},
+        headers=_authorization_headers(session.get("token")),
+    )
+    return result
+
+
 # ── Helpers ───────────────────────────────────
 
 def _find_app_root(tmpdir: str, app_name: str) -> str:

@@ -56,10 +56,16 @@
           <th>API/Runtime Env Keys</th>
           <th>Status</th>
           <th>Executable</th>
+          <th>Workers</th>
+          <th>Actions</th>
         </tr>
       </thead>
       <tbody id="appsTable"></tbody>
     </table>
+    <div id="lifecycleDetails" class="card" style="margin-top: 16px; display: none;">
+      <h2>Lifecycle Details</h2>
+      <div id="lifecycleContent" class="mono"></div>
+    </div>
   </div>
 
     <div class="card">
@@ -133,6 +139,19 @@
 
       for (const app of data.apps || []) {
         const envKeys = (app.runtime_env_keys || []).join(', ') || '-';
+        
+        // Fetch lifecycle status for this app
+        let lifecycleData = null;
+        try {
+          lifecycleData = await api(`/apps/${app.app_name}/lifecycle`);
+        } catch (err) {
+          console.warn(`Failed to fetch lifecycle for ${app.app_name}:`, err);
+        }
+        
+        const workerCount = lifecycleData ? lifecycleData.worker_count : 0;
+        const runningWorkers = lifecycleData ? (lifecycleData.workers || []).filter(w => w.status === 'running').length : 0;
+        const workerStatus = workerCount > 0 ? `${runningWorkers}/${workerCount} running` : 'No workers';
+        
         const tr = document.createElement('tr');
         tr.innerHTML = `
           <td>${app.app_name}</td>
@@ -141,6 +160,10 @@
           <td>${envKeys}</td>
           <td><span class="pill ${app.active ? 'active' : 'inactive'}">${app.active ? 'active' : 'inactive'}</span></td>
           <td>${app.executable_path || '-'}</td>
+          <td><span class="pill ${runningWorkers > 0 ? 'active' : 'inactive'}">${workerStatus}</span></td>
+          <td>
+            <button onclick="showLifecycle('${app.app_name}')" class="secondary">Details</button>
+          </td>
         `;
         table.appendChild(tr);
 
@@ -203,6 +226,23 @@
           out.textContent = `Submit failed: ${err.message}`;
       }
     });
+
+    async function showLifecycle(appId) {
+      const details = document.getElementById('lifecycleDetails');
+      const content = document.getElementById('lifecycleContent');
+      details.style.display = 'block';
+      content.textContent = `Loading lifecycle status for ${appId}...`;
+      try {
+        const data = await api(`/apps/${appId}/lifecycle`);
+        let workersText = `App: ${data.app_id}\nWorker Count: ${data.worker_count}\n\nWorkers:\n`;
+        for (const worker of data.workers || []) {
+          workersText += `- ${worker.worker_key}: ${worker.status} (PID: ${worker.pid || 'N/A'})\n`;
+        }
+        content.textContent = workersText;
+      } catch (err) {
+        content.textContent = `Failed to load lifecycle: ${err.message}`;
+      }
+    }
 
     const existingToken = getToken();
     if (!existingToken) {
