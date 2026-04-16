@@ -45,12 +45,8 @@ def _resolve_binary_path(app_id):
             with open(manifest_path, "r", encoding="utf-8") as mf:
                 manifest = json.load(mf)
             binary_path = manifest.get("binary_path")
-            if binary_path:
-                # Handle both absolute and relative paths
-                if not os.path.isabs(binary_path):
-                    binary_path = os.path.join(REPO_ROOT, binary_path)
-                if os.path.exists(binary_path):
-                    return binary_path
+            if binary_path and os.path.exists(binary_path):
+                return binary_path
         except Exception:
             pass
 
@@ -97,20 +93,15 @@ def execute_task(task):
 
     executable_path = _resolve_binary_path(app_id)
     main_py_path = _resolve_main_py_path(app_id)
-    
+
     if executable_path:
-        print(f"[{WORKER_ID}] Running EXECUTABLE: {executable_path}")
         exe_cmd = [executable_path, "--agent", agent_name, "--input", input_data]
         exe_res = subprocess.run(exe_cmd, capture_output=True, text=True, env=process_env)
         if exe_res.returncode == 0:
             return exe_res.stdout.strip()
 
         exe_err = exe_res.stderr.strip() or exe_res.stdout.strip()
-
-        # Executable failed — try Python source as fallback
-        main_py_path = _resolve_main_py_path(app_id)
-        if main_py_path:
-            print(f"[{WORKER_ID}] Executable failed, fallback to Python source: {main_py_path}")
+        if ALLOW_MAIN_PY_FALLBACK and main_py_path:
             py_cmd = [sys.executable, main_py_path, "--agent", agent_name, "--input", input_data]
             py_res = subprocess.run(py_cmd, capture_output=True, text=True, env=process_env)
             if py_res.returncode == 0:
@@ -119,26 +110,23 @@ def execute_task(task):
             py_err = py_res.stderr.strip() or py_res.stdout.strip()
             return (
                 f"ERROR running app '{app_id}'. "
-                f"executable failed: {exe_err} | main.py failed: {py_err}"
+                f"executable failed: {exe_err} | main.py fallback failed: {py_err}"
             )
 
         return f"ERROR running executable '{os.path.basename(executable_path)}': {exe_err}"
 
-    # No executable found — fall back to main.py
-    main_py_path = _resolve_main_py_path(app_id)
-    if main_py_path:
-        print(f"[{WORKER_ID}] No executable found, running Python source: {main_py_path}")
+    if ALLOW_MAIN_PY_FALLBACK and main_py_path:
         py_cmd = [sys.executable, main_py_path, "--agent", agent_name, "--input", input_data]
         py_res = subprocess.run(py_cmd, capture_output=True, text=True, env=process_env)
         if py_res.returncode == 0:
             return py_res.stdout.strip()
 
         py_err = py_res.stderr.strip() or py_res.stdout.strip()
-        return f"ERROR running app '{app_id}' via main.py: {py_err}"
+        return f"ERROR running app '{app_id}' via main.py fallback: {py_err}"
 
     return (
-        f"ERROR: App '{app_id}' has no runnable executable or main.py. "
-        f"Expected dist/{app_id}_app(.exe) or apps/{app_id}/main.py"
+        f"ERROR: No executable found for app '{app_id}'. "
+        f"Expected dist/{app_id}_app(.exe). Build it first with system/scripts/build_and_run_apps.py."
     )
 
 
