@@ -3,6 +3,8 @@ app:
   name: research-brief-app
   entry_point: main:app
   default_agent: research_brief_app
+  gemini_api_key_env: api_key_placeholder
+  gemini_model: gemini-2.5-flash-lite 
   deployment:
     logical_instances:
       - id: strategy

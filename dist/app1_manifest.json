@@ -3,7 +3,21 @@
   "name": "research-brief-app",
   "entry_point": "main:app",
   "runtime": "executable",
-  "packaged_at": 1774450550.5151954,
-  "binary_path": "/home/sasi/IAS_H2/IAS_Hack2/dist/app1_app",
-  "binary_size_bytes": 21429736
+  "deployment": {
+    "logical_instances": [
+      {
+        "id": "strategy",
+        "default_agent": "research_brief_app",
+        "physical_instances": 2
+      },
+      {
+        "id": "analysis",
+        "default_agent": "research_brief_app",
+        "physical_instances": 1
+      }
+    ]
+  },
+  "packaged_at": 1776313253.652051,
+  "binary_path": "/home/akmal-ali/3rd_year/sem6/ias/hack2/IAS_Hack2/dist/app1_app",
+  "binary_size_bytes": 22752264
 }

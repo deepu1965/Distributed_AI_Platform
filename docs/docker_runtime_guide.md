@@ -45,13 +45,13 @@ This is required so uploaded ZIP apps and generated binaries in `dist/` are visi
   - Purpose: Kafka consumer group for orchestrator result listener
   - Default: `orchestrator-group`
 
-- `GEMINI_API_KEY`
-  - Used by: `apps/app1/main.py`, `apps/app2/models.py`, `apps/app3/modules/models/llm_wrapper.py`, `apps/ex/main.py`
+- `GEMINI_API_KEY` (optional global fallback)
+  - Used by: app model wrappers if app-specific config does not override it.
   - Purpose: Enables Gemini calls; if missing, apps use fallback text responses.
 
-- `GEMINI_MODEL`
-  - Used by: `apps/app1/main.py`, `apps/app2/main.py`, `apps/app3/main.py`, `apps/ex/main.py`
-  - Purpose: Model name override for agent generation
+- `GEMINI_MODEL` (optional global fallback)
+  - Used by: app model wrappers if app-specific config does not override it.
+  - Purpose: model name override for agent generation
 
 ### Platform runtime override variables
 
@@ -98,6 +98,39 @@ This is required so uploaded ZIP apps and generated binaries in `dist/` are visi
 - `TASK_ID`
   - Source: task payload from orchestrator
   - Used by: `system/sdk/kafka_app_runtime.py`
+
+### App-scoped runtime variables (injected by worker from app config)
+
+Workers now auto-read each app configuration and export app-specific variables into the
+executed process environment. This enables UI-only runs without manual shell exports.
+
+Source file:
+
+- `config/application/<app_id>.yaml`
+
+Supported config formats:
+
+```yaml
+app:
+  runtime_env:
+    GEMINI_API_KEY: "..."
+    GEMINI_MODEL: "gemini-2.5-flash-lite"
+
+  api_keys:
+    gemini: "..."   # maps to GEMINI_API_KEY
+    openai: "..."   # maps to OPENAI_API_KEY
+
+  # backward compatible aliases
+  gemini_api_key: "..."
+  gemini_api_key_env: "..."
+  gemini_model: "gemini-2.5-flash-lite"
+```
+
+Notes:
+
+- `runtime_env` values are passed as-is (by env var name).
+- `api_keys` values are mapped to `<NAME>_API_KEY` unless already ending with `_API_KEY`.
+- UI dashboard shows configured key names only, never secret values.
 
 ### Worker optional pinning variables
 
@@ -181,7 +214,8 @@ curl http://localhost:8000/result/<task_id>
 - Open `http://localhost:8001`
 - Upload ZIP app from the UI
 - Upload automatically triggers packaging
-- Run app from the same UI and inspect response
+- Confirm configured API/runtime key names in the dashboard
+- Submit task from the same UI and inspect response in-place
 
 Stop stack:
 

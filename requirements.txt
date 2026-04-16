@@ -1,6 +1,7 @@
 kafka-python-ng
 google-genai>=1.11.0
 fastapi
+python-multipart
 uvicorn
 pydantic
 pyinstaller

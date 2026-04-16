@@ -3,7 +3,21 @@
   "name": "modular-agent-app3",
   "entry_point": "main:app",
   "runtime": "executable",
-  "packaged_at": 1774450589.9009316,
-  "binary_path": "/home/sasi/IAS_H2/IAS_Hack2/dist/app3_app",
-  "binary_size_bytes": 21443176
+  "deployment": {
+    "logical_instances": [
+      {
+        "id": "planner",
+        "default_agent": "modular_app3",
+        "physical_instances": 2
+      },
+      {
+        "id": "general",
+        "default_agent": "modular_app3",
+        "physical_instances": 1
+      }
+    ]
+  },
+  "packaged_at": 1776313359.3745856,
+  "binary_path": "/home/akmal-ali/3rd_year/sem6/ias/hack2/IAS_Hack2/dist/app3_app",
+  "binary_size_bytes": 22766664
 }

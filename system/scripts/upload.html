@@ -47,6 +47,7 @@
           <th>App</th>
           <th>Default Agent</th>
           <th>Entry Point</th>
+          <th>API/Runtime Env Keys</th>
           <th>Status</th>
           <th>Executable</th>
         </tr>
@@ -89,9 +90,10 @@
       const data = await api('/apps/status');
       const active = data.active_count || 0;
       const total = data.total_count || 0;
+      const configuredEnvApps = (data.apps || []).filter(a => (a.runtime_env_keys || []).length > 0).length;
 
       document.getElementById('appSummary').textContent =
-        `Active apps: ${active}/${total}\nMaster API: ${data.master_api_url}\nMaster Reachable: ${data.master_reachable ? 'yes' : 'no'}`;
+        `Active apps: ${active}/${total}\nApps with configured runtime env: ${configuredEnvApps}/${total}\nMaster API: ${data.master_api_url}\nMaster Reachable: ${data.master_reachable ? 'yes' : 'no'}`;
 
       const table = document.getElementById('appsTable');
       table.innerHTML = '';
@@ -99,11 +101,13 @@
       select.innerHTML = '';
 
       for (const app of data.apps || []) {
+        const envKeys = (app.runtime_env_keys || []).join(', ') || '-';
         const tr = document.createElement('tr');
         tr.innerHTML = `
           <td>${app.app_name}</td>
           <td>${app.default_agent}</td>
           <td>${app.entry_point}</td>
+          <td>${envKeys}</td>
           <td><span class="pill ${app.active ? 'active' : 'inactive'}">${app.active ? 'active' : 'inactive'}</span></td>
           <td>${app.executable_path || '-'}</td>
         `;

@@ -54,18 +54,32 @@ distributed-agent-platform/
 pip install -r requirements.txt
 ```
 
-Set your Gemini API key (you can provide this at runtime):
+Configure app-specific API/runtime variables in each app config file:
 
-Windows PowerShell:
-```powershell
-$env:GEMINI_API_KEY="YOUR_API_KEY"
+- `config/application/<app_id>.yaml`
+
+Supported config patterns (all optional):
+
+```yaml
+app:
+  # Explicit env names
+  runtime_env:
+    GEMINI_API_KEY: "YOUR_GEMINI_API_KEY"
+    GEMINI_MODEL: "gemini-2.5-flash-lite"
+
+  # Provider shorthand (auto-mapped to *_API_KEY)
+  api_keys:
+    gemini: "YOUR_GEMINI_API_KEY"
+    openai: "YOUR_OPENAI_API_KEY"
+
+  # Backward compatible fields
+  gemini_api_key: "YOUR_GEMINI_API_KEY"
+  gemini_api_key_env: "YOUR_GEMINI_API_KEY"
+  gemini_model: "gemini-2.5-flash-lite"
 ```
 
-Optional model override (default is Gemini 2.5 Flash-Lite):
-
-```powershell
-$env:GEMINI_MODEL="gemini-2.5-flash-lite"
-```
+Workers automatically inject these values into app processes at run time.
+No manual `export` is required for normal UI-based runs.
 
 For Docker-based runs, copy `.env.example` to `.env` and set values there.
 
@@ -124,8 +138,7 @@ Detailed runtime variable matrix and capability coverage:
 1. Open `http://localhost:8001`
 1. In **Upload App ZIP** provide app name + zip file
 1. Upload will automatically package the app
-1. Click **Submit Task** to get a `task_id`
-1. Use **Fetch Result by Task ID** in the UI to retrieve output
+1. Click **Submit Task** to submit and get the result in the same panel
 
 This works alongside Docker because `master` and `workers` share the same mounted project workspace.
 
@@ -172,24 +185,20 @@ Then open `http://localhost:8001` and do:
 
 1. **Upload App ZIP** -> upload your zip app
 1. Packaging happens automatically after upload
-1. **Submit Task** -> gets task id
-1. **Fetch Result by Task ID** -> retrieves result
+1. **Submit Task** -> submits and returns result (or timeout with task id)
 
 Equivalent API calls:
 
 ```bash
-# Upload zip (optionally package immediately)
+# Upload zip (packaging is automatic)
 curl -X POST http://localhost:8001/upload-app \
   -F "app_name=myapp" \
   -F "zip_file=@/path/to/myapp.zip"
 
-# Submit task and get task_id
+# Submit task and wait for result
 curl -X POST http://localhost:8001/submit-app \
   -H "Content-Type: application/json" \
-  -d '{"app_name":"myapp", "input":"hello"}'
-
-# Fetch result by task_id
-curl http://localhost:8001/task-result/<task_id>
+  -d '{"app_name":"myapp", "input":"hello", "timeout_s":60}'
 
 # Stop docker stack when done
 docker compose -f infra/docker-compose.yml down
@@ -268,7 +277,8 @@ The app layer now contains two sample multi-step agentic applications:
   - Flow: severity classifier -> runbook mapper -> response drafter
   - Good for: incident handling and customer/internal comms drafts
 
-Both run on Gemini 2.5 Flash-Lite when `GEMINI_API_KEY` is set.
+Both run on Gemini 2.5 Flash-Lite when API key/model values are configured in
+`config/application/<app_id>.yaml` and auto-injected by workers.
 Without a key, they run in safe fallback mode so platform orchestration still works.
 
 ---

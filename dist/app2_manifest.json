@@ -3,7 +3,21 @@
   "name": "incident-triage-app",
   "entry_point": "main:app",
   "runtime": "executable",
-  "packaged_at": 1774452147.4351246,
-  "binary_path": "/home/sasi/IAS_H2/IAS_Hack2/dist/app2_app",
-  "binary_size_bytes": 21433128
+  "deployment": {
+    "logical_instances": [
+      {
+        "id": "incident-critical",
+        "default_agent": "incident_triage_app",
+        "physical_instances": 2
+      },
+      {
+        "id": "incident-standard",
+        "default_agent": "incident_triage_app",
+        "physical_instances": 2
+      }
+    ]
+  },
+  "packaged_at": 1776313341.8873372,
+  "binary_path": "/home/akmal-ali/3rd_year/sem6/ias/hack2/IAS_Hack2/dist/app2_app",
+  "binary_size_bytes": 22753456
 }

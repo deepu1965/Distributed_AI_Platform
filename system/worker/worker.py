@@ -7,7 +7,7 @@ import uuid
 
 from kafka import KafkaConsumer, KafkaProducer
 
-from system.runtime.deployment import resolve_platform_runtime
+from system.runtime.deployment import resolve_app_runtime_env, resolve_platform_runtime
 
 runtime_cfg = resolve_platform_runtime()
 KAFKA_BROKER = os.environ.get("KAFKA_BROKER", runtime_cfg["kafka_broker"])
@@ -80,6 +80,11 @@ def execute_task(task):
     process_env["PHYSICAL_INSTANCE_ID"] = str(physical_instance_id)
     if task_id:
         process_env["TASK_ID"] = task_id
+
+    # App-scoped runtime env is sourced from config/application/<app_id>.yaml.
+    # This removes manual export requirements for API keys/models.
+    for env_name, env_value in resolve_app_runtime_env(app_id).items():
+        process_env[env_name] = env_value
 
     main_py_path = _resolve_main_py_path(app_id)
     if main_py_path:

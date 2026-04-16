@@ -11,7 +11,7 @@
 #   GET  /apps          → lists existing app names
 #   GET  /apps/status   → app dashboard status + active count
 #   POST /upload-app    → validates, deploys, and packages a zipped app
-#   POST /submit-app    → submit task and return task_id
+#   POST /submit-app    → submit task and wait for result
 #   GET  /task-result/{task_id} → fetch result by task_id
 #   POST /run-app       → submit task to master and return result
 # ─────────────────────────────────────────────
@@ -32,6 +32,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel
 
 from system.packager.packager import package, read_app_yaml
+from system.runtime.deployment import resolve_app_runtime_env_keys
 
 REPO_ROOT = os.path.dirname(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -188,6 +189,7 @@ async def apps_status():
                 "packaged": bool(executable_path),
                 "active": bool(executable_path),
                 "executable_path": executable_path,
+                "runtime_env_keys": resolve_app_runtime_env_keys(app_name),
             }
         )
 
@@ -396,6 +398,7 @@ async def upload_app(
             "app_name": app_name,
             "message": f"App '{app_name}' uploaded and deployed successfully.",
             "files_deployed": files_deployed,
+            "runtime_env_keys": resolve_app_runtime_env_keys(app_name),
             "packaging": package_info,
         },
     )
