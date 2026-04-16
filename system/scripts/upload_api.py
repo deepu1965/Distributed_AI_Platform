@@ -523,6 +523,21 @@ async def upload_app(
             ),
         )
 
+    master_api_url = _require_master_api_url()
+    try:
+        _http_post_json(
+            f"{master_api_url}/apps/{app_name}/lifecycle/start",
+            {},
+            headers=_authorization_headers(_session.get("token")),
+        )
+    except HTTPException as exc:
+        raise HTTPException(
+            status_code=500,
+            detail=(
+                f"App uploaded and packaged, but failed to start application lifecycle on master: {exc.detail}"
+            ),
+        )
+
     return JSONResponse(
         status_code=201,
         content={

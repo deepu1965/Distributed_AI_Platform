@@ -3,10 +3,12 @@ import hashlib
 import logging
 import os
 import secrets
+import subprocess
+import sys
 import threading
 import time
 import uuid
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from fastapi import Depends, FastAPI, Header, HTTPException, status
 from pydantic import BaseModel
@@ -30,6 +32,7 @@ logging.basicConfig(
 )
 logger = logging.getLogger("master")
 
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 runtime_cfg = resolve_platform_runtime()
 KAFKA_BROKER = os.environ.get("KAFKA_BROKER", runtime_cfg["kafka_broker"])
 TASK_TOPIC = runtime_cfg["task_topic"]
@@ -51,6 +54,8 @@ _partition_round_robin = {}
 _partition_rr_lock = threading.Lock()
 _token_store: Dict[str, Dict[str, Any]] = {}
 _token_store_lock = threading.Lock()
+_app_lifecycle_managers: Dict[str, "AppLifecycleManager"] = {}
+_app_lifecycle_managers_lock = threading.Lock()
 
 producer = KafkaProducer(
     bootstrap_servers=KAFKA_BROKER,
@@ -266,6 +271,179 @@ def _kafka_connected() -> bool:
         return False
 
 
+def _is_valid_app_id(app_id: str) -> bool:
+    if not app_id or not isinstance(app_id, str):
+        return False
+
+    app_dir = os.path.join(REPO_ROOT, "apps", app_id)
+    config_yaml = os.path.join(REPO_ROOT, "config", "application", f"{app_id}.yaml")
+    local_yaml = os.path.join(app_dir, f"{app_id}.yaml")
+    return os.path.isdir(app_dir) and (os.path.exists(config_yaml) or os.path.exists(local_yaml))
+
+
+class AppLifecycleManager:
+    def __init__(self, app_id: str, check_interval_s: float = 2.0):
+        self.app_id = app_id
+        self.check_interval_s = check_interval_s
+        self._stop_event = threading.Event()
+        self._lock = threading.Lock()
+        self._threads: Dict[str, threading.Thread] = {}
+        self._processes: Dict[str, subprocess.Popen] = {}
+        self._monitor_thread = threading.Thread(target=self._monitor, daemon=True)
+        self._monitor_thread.start()
+
+    def _monitor(self) -> None:
+        while not self._stop_event.wait(self.check_interval_s):
+            self._ensure_workers()
+
+    def _spawn_worker(self, logical_instance_id: str, physical_instance_id: int) -> subprocess.Popen:
+        env = os.environ.copy()
+        env["KAFKA_BROKER"] = KAFKA_BROKER
+        env["WORKER_GROUP"] = f"{runtime_cfg['worker_group']}-{self.app_id}"
+        env["WORKER_APP_ID"] = self.app_id
+        env["WORKER_LOGICAL_INSTANCE_ID"] = logical_instance_id
+        env["WORKER_PHYSICAL_INSTANCE_ID"] = str(physical_instance_id)
+
+        process = subprocess.Popen(
+            [sys.executable, "-m", "system.worker.worker"],
+            cwd=REPO_ROOT,
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.STDOUT,
+            close_fds=True,
+        )
+        logger.info(
+            "app lifecycle worker started app=%s logical=%s physical=%s pid=%s",
+            self.app_id,
+            logical_instance_id,
+            physical_instance_id,
+            process.pid,
+        )
+        return process
+
+    def _worker_thread(self, logical_instance_id: str, physical_instance_id: int) -> None:
+        worker_key = f"{logical_instance_id}:{physical_instance_id}"
+        while not self._stop_event.is_set():
+            process = self._spawn_worker(logical_instance_id, physical_instance_id)
+            with self._lock:
+                self._processes[worker_key] = process
+            process.wait()
+            with self._lock:
+                self._processes.pop(worker_key, None)
+            if not self._stop_event.is_set():
+                time.sleep(1)  # Restart delay
+
+    def _ensure_workers(self) -> None:
+        deployment = resolve_app_deployment(self.app_id)
+        if not deployment:
+            return
+
+        desired_workers = set()
+        for logical_instance in deployment["logical_instances"]:
+            logical_id = logical_instance.get("id", "default")
+            physical_count = int(logical_instance.get("physical_instances", 1))
+            for physical_instance_id in range(1, physical_count + 1):
+                worker_key = f"{logical_id}:{physical_instance_id}"
+                desired_workers.add(worker_key)
+
+        with self._lock:
+            # Start new threads for new workers
+            for worker_key in desired_workers:
+                if worker_key not in self._threads:
+                    logical_id, physical_id = worker_key.split(":")
+                    thread = threading.Thread(target=self._worker_thread, args=(logical_id, int(physical_id)), daemon=True)
+                    self._threads[worker_key] = thread
+                    thread.start()
+
+            # Stop threads for removed workers
+            for worker_key in list(self._threads.keys()):
+                if worker_key not in desired_workers:
+                    self._threads.pop(worker_key, None)
+                    process = self._processes.pop(worker_key, None)
+                    if process and process.poll() is None:
+                        process.terminate()
+                        process.wait(timeout=5)
+
+    def ensure_started(self) -> Dict[str, Any]:
+        self._ensure_workers()
+        return self.status()
+
+    def stop(self) -> Dict[str, Any]:
+        self._stop_event.set()
+        self._monitor_thread.join(timeout=5)
+        stopped = 0
+        workers = []
+        with self._lock:
+            for worker_key, thread in list(self._threads.items()):
+                thread.join(timeout=5)
+                process = self._processes.pop(worker_key, None)
+                if process and process.poll() is None:
+                    try:
+                        process.terminate()
+                        process.wait(timeout=5)
+                    except Exception:
+                        process.kill()
+                    stopped += 1
+                workers.append({
+                    "worker_key": worker_key,
+                    "pid": process.pid if process else None,
+                    "status": "stopped",
+                })
+            self._threads.clear()
+            self._processes.clear()
+
+        return {
+            "app_id": self.app_id,
+            "workers_stopped": stopped,
+            "workers": workers,
+        }
+
+    def status(self) -> Dict[str, Any]:
+        with self._lock:
+            return {
+                "app_id": self.app_id,
+                "worker_count": len(self._processes),
+                "workers": [
+                    {
+                        "worker_key": worker_key,
+                        "pid": process.pid if process else None,
+                        "status": "running" if process and process.poll() is None else "stopped",
+                    }
+                    for worker_key, process in self._processes.items()
+                ],
+            }
+
+
+def _get_app_lifecycle_manager(app_id: str) -> AppLifecycleManager:
+    if not _is_valid_app_id(app_id):
+        raise HTTPException(status_code=404, detail=f"App '{app_id}' not found")
+
+    with _app_lifecycle_managers_lock:
+        manager = _app_lifecycle_managers.get(app_id)
+        if manager is None:
+            manager = AppLifecycleManager(app_id)
+            _app_lifecycle_managers[app_id] = manager
+    return manager
+
+
+def _ensure_app_lifecycle_for_app(app_id: str) -> Dict[str, Any]:
+    manager = _get_app_lifecycle_manager(app_id)
+    return manager.ensure_started()
+
+
+def _stop_app_lifecycle_for_app(app_id: str) -> Dict[str, Any]:
+    with _app_lifecycle_managers_lock:
+        manager = _app_lifecycle_managers.pop(app_id, None)
+    if manager is None:
+        raise HTTPException(status_code=404, detail=f"App '{app_id}' lifecycle manager not found")
+    return manager.stop()
+
+
+def _status_app_lifecycle(app_id: str) -> Dict[str, Any]:
+    manager = _get_app_lifecycle_manager(app_id)
+    return manager.status()
+
+
 # ── FastAPI App ───────────────────────────────
 
 app = FastAPI(title="Distributed Agent Platform - Master Node")
@@ -376,6 +554,7 @@ async def validate_token(validated: Dict[str, Any] = Depends(_require_auth)):
 @app.post("/submit", response_model=TaskResponse, status_code=status.HTTP_202_ACCEPTED)
 async def submit_task(request: TaskRequest, _session: Dict[str, Any] = Depends(_require_auth)):
     """Submit a task to the Kafka tasks topic."""
+    _ensure_app_lifecycle_for_app(request.app_id)
     task_id = send_task(
         app_id=request.app_id,
         entry_point=request.entry_point or "",
@@ -385,6 +564,21 @@ async def submit_task(request: TaskRequest, _session: Dict[str, Any] = Depends(_
         target_physical_instance=request.target_physical_instance,
     )
     return {"task_id": task_id, "status": "submitted"}
+
+@app.post("/apps/{app_id}/lifecycle/start")
+async def start_app_lifecycle(app_id: str, _session: Dict[str, Any] = Depends(_require_auth)):
+    summary = _ensure_app_lifecycle_for_app(app_id)
+    return {"status": "started", **summary}
+
+@app.post("/apps/{app_id}/lifecycle/stop")
+async def stop_app_lifecycle(app_id: str, _session: Dict[str, Any] = Depends(_require_auth)):
+    summary = _stop_app_lifecycle_for_app(app_id)
+    return {"status": "stopped", **summary}
+
+@app.get("/apps/{app_id}/lifecycle")
+async def app_lifecycle_status(app_id: str, _session: Dict[str, Any] = Depends(_require_auth)):
+    summary = _status_app_lifecycle(app_id)
+    return {"status": "ok", **summary}
 
 @app.get("/result/{task_id}")
 async def get_result(task_id: str, _session: Dict[str, Any] = Depends(_require_auth)):
