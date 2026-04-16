@@ -58,7 +58,8 @@ def _planner_agent(payload: str):
 
 
 def _retrieval_agent(payload: str):
-    docs = kafka_runtime.agent_call_tool("search_tool", payload)
+    # Avoid nested runtime request/reply deadlock by calling the tool locally.
+    docs = search_tool.run(payload)
     return model_registry.reranker.rerank(payload, docs)
 
 
@@ -71,14 +72,12 @@ def _reasoning_agent(payload):
 def _execution_agent(payload):
     input_data = payload.get("input", "")
     reasoning_output = payload.get("reasoning", "")
-    api_result = kafka_runtime.agent_call_tool(
-        "api_tool",
+    # Avoid nested runtime request/reply deadlock by calling the tool locally.
+    api_result = api_tool.run(
+        "/v1/notify",
         {
-            "endpoint": "/v1/notify",
-            "payload": {
-                "request": input_data,
-                "summary": reasoning_output[:300],
-            },
+            "request": input_data,
+            "summary": reasoning_output[:300],
         },
     )
     prompt = (

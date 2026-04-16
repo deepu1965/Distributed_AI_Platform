@@ -91,7 +91,8 @@ class KafkaAppRuntime:
             self.topics["at_req"],
             bootstrap_servers=self.kafka_broker,
             value_deserializer=_json_deserializer,
-            auto_offset_reset="latest",
+            # Use earliest so requests produced during listener startup are not missed.
+            auto_offset_reset="earliest",
             group_id=f"{self.app_id}-{self.task_id}-runtime-listener",
         )
 
