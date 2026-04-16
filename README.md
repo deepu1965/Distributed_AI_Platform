@@ -154,6 +154,28 @@ Note:
 
 - This validator is currently standalone (manual/CI use) and is not auto-invoked by upload runtime paths.
 
+### Platform Bootstrap (Standalone)
+
+Why:
+
+- Brings up readiness checks in one command (Kafka, master, workers) before you run demos.
+- Avoids common local host-vs-container Kafka listener issues by selecting a reachable broker.
+
+When:
+
+- When running the platform locally without the Linux bootstrap script.
+- When you want a fast smoke-start for worker/master readiness checks.
+
+How:
+
+```bash
+# Start platform checks + workers
+python -m system.scripts.platform_bootstrap --workers 3
+
+# Also validate/package a specific app before run
+python -m system.scripts.platform_bootstrap --workers 3 --app-id app1
+```
+
 Supported config patterns (all optional):
 
 ```yaml
