@@ -7,7 +7,7 @@ from typing import Optional
 
 from fastapi import FastAPI, status
 from pydantic import BaseModel
-from kafka import KafkaConsumer, KafkaProducer
+from kafka import KafkaAdminClient, KafkaConsumer, KafkaProducer
 
 from system.runtime.deployment import resolve_app_deployment, resolve_platform_runtime
 
@@ -33,6 +33,8 @@ result_consumer = KafkaConsumer(
     auto_offset_reset="earliest",
     group_id=runtime_cfg["orchestrator_group"],
 )
+
+START_TIME = time.time()
 
 
 def _listen_for_results():
@@ -111,6 +113,22 @@ def wait_for_result(task_id, timeout=30):
     return {"task_id": task_id, "output": "ERROR: timeout waiting for result"}
 
 
+def _kafka_connected() -> bool:
+    try:
+        admin = KafkaAdminClient(
+            bootstrap_servers=KAFKA_BROKER,
+            request_timeout_ms=3000,
+            api_version_auto_timeout_ms=3000,
+        )
+        try:
+            admin.list_topics()
+            return True
+        finally:
+            admin.close()
+    except Exception:
+        return False
+
+
 # ── FastAPI App ───────────────────────────────
 
 app = FastAPI(title="Distributed Agent Platform - Master Node")
@@ -154,6 +172,23 @@ async def get_result(task_id: str):
             return _results.pop(task_id)
         
     return {"task_id": task_id, "status": "pending or not found"}
+
+
+@app.get("/health")
+async def health():
+    with _results_lock:
+        pending_results = len(_results)
+
+    connected = _kafka_connected()
+    return {
+        "status": "ok" if connected else "degraded",
+        "kafka_connected": connected,
+        "broker": KAFKA_BROKER,
+        "uptime_s": round(time.time() - START_TIME, 3),
+        "pending_results": pending_results,
+        "task_topic": TASK_TOPIC,
+        "result_topic": RESULT_TOPIC,
+    }
 
 
 def main():

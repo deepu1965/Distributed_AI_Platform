@@ -393,6 +393,18 @@ The Orchestrator acts as the "brain" and the active REST API gateway of the plat
 * **Background Listener**: A daemonized consumer reads continuously from the `results` topic to capture finished outputs and store them in an in-memory state dictionary (`_results`).
 * **GET `/result/{task_id}`**: Fast endpoint that queries the `_results` dictionary, either popping the final result if complete, or returning `status: "pending"` otherwise.
 
+**Master health endpoint (`/health`)**
+
+- **Why**: quick readiness signal for master + Kafka connectivity.
+- **When**: after startup, before sending tasks, or while debugging pending tasks.
+- **How**:
+
+```bash
+curl http://localhost:8000/health
+```
+
+Look at `status`, `kafka_connected`, `uptime_s`, and `pending_results`.
+
 **How to run standalone:**
 ```bash
 uvicorn system.orchestrator.master:app --host 0.0.0.0 --port 8000 --reload
