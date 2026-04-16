@@ -51,6 +51,23 @@ Options:
   --skip-project-deps   Skip venv creation and requirements install
   --python <binary>     Python binary to use (default: python3)
   -h, --help            Show this help
+
+Environment Variables:
+  Set before running infrastructure:
+  - GEMINI_API_KEY      Google Generative AI API key
+  - GEMINI_MODEL        Model to use (default: gemini-2.5-flash-lite)
+  - KAFKA_BROKER        Kafka broker address (default: localhost:9092)
+  - TASK_TOPIC          Kafka task topic (default: tasks)
+  - RESULT_TOPIC        Kafka result topic (default: results)
+  - WORKER_GROUP        Kafka worker group (default: worker-group)
+  - ORCHESTRATOR_GROUP  Kafka orchestrator group (default: orchestrator-group)
+
+Infrastructure:
+  After bootstrap, start services with:
+  $ docker compose -f infra/docker-compose.yml up -d
+
+  Stop services with:
+  $ docker compose -f infra/docker-compose.yml down
 EOF
         exit 0
         ;;
@@ -178,7 +195,64 @@ setup_python_env() {
   log "Installing root requirements.txt"
   venv/bin/pip install -r requirements.txt
 
+  # Install app3-specific requirements if present
+  if [[ -f "apps/app3/requirements.txt" ]]; then
+    log "Installing app3 requirements"
+    venv/bin/pip install -r apps/app3/requirements.txt
+  fi
+
   log "Environment ready. Activate with: source venv/bin/activate"
+}
+
+validate_environment() {
+  log "Validating environment setup..."
+  
+  local missing_env_vars=()
+  
+  # Check critical environment variables for infrastructure
+  if [[ -z "${GEMINI_API_KEY:-}" ]]; then
+    missing_env_vars+=("GEMINI_API_KEY")
+  fi
+  
+  if [[ ${#missing_env_vars[@]} -gt 0 ]]; then
+    log "⚠ Warning: Missing environment variables:"
+    for var in "${missing_env_vars[@]}"; do
+      log "  - $var"
+    done
+    log "These are required for infrastructure at $(docker compose -f infra/docker-compose.yml config 2>/dev/null | head -n 1 || echo 'infra/docker-compose.yml')"
+  fi
+  
+  # Validate Docker installation
+  if [[ "${INSTALL_DOCKER}" == "true" ]]; then
+    if ! command -v docker >/dev/null 2>&1; then
+      log "✗ Docker not installed"
+      return 1
+    fi
+    log "✓ Docker installed"
+    
+    if ! docker compose version >/dev/null 2>&1 && ! command -v docker-compose >/dev/null 2>&1; then
+      log "✗ Docker Compose not available"
+      return 1
+    fi
+    log "✓ Docker Compose available"
+  fi
+  
+  # Validate virtual environment
+  if [[ "${INSTALL_PROJECT_DEPS}" == "true" ]]; then
+    if [[ ! -d "${REPO_ROOT}/venv" ]]; then
+      log "✗ Virtual environment not found"
+      return 1
+    fi
+    
+    if [[ ! -f "${REPO_ROOT}/venv/bin/python" ]]; then
+      log "✗ Virtual environment Python executable not found"
+      return 1
+    fi
+    log "✓ Virtual environment ready"
+  fi
+  
+  log "Environment validation complete!"
+  return 0
 }
 
 main() {
@@ -205,7 +279,44 @@ main() {
     log "Skipping project dependency install"
   fi
 
-  log "Bootstrap complete."
+  log "Validating environment..."
+  validate_environment
+  
+  cat <<'EOF'
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+BOOTSTRAP COMPLETE
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Next Steps:
+
+1. Activate Python environment:
+   source venv/bin/activate
+
+2. Configure environment variables:
+   export GEMINI_API_KEY="your-api-key"
+   export GEMINI_MODEL="gemini-2.5-flash-lite"
+
+3. Start infrastructure services (Kafka + Zookeeper):
+   docker compose -f infra/docker-compose.yml up -d
+
+4. Verify Kafka is running:
+   docker compose -f infra/docker-compose.yml ps
+
+5. Review application configs in: config/application/
+
+6. Build and run applications:
+   python system/scripts/build_and_run_apps.py --help
+
+7. Launch system (if using Docker-based orchestration):
+   python system/scripts/launch.py --help
+
+For more information, see:
+  - README.md (project overview)
+  - docs/docker_runtime_guide.md (runtime documentation)
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+EOF
 }
 
 main "$@"
