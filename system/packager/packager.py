@@ -104,6 +104,17 @@ def normalize_manifest(raw_config, app_id):
     manifest["packaged_at"] = time.time()
 
     return manifest
+def _collect_app_files(app_id):
+    """Collect list of all files in the app directory for manifest."""
+    app_root = os.path.join(REPO_ROOT, "apps", app_id)
+    files = []
+    for dirpath, _dirnames, filenames in os.walk(app_root):
+        for fname in filenames:
+            if fname.endswith((".pyc", ".pyo")) or "__pycache__" in dirpath:
+                continue
+            rel = os.path.relpath(os.path.join(dirpath, fname), REPO_ROOT)
+            files.append(rel)
+    return sorted(files)
 
 def build_executable(app_id, entry_point, output_dir):
     """Run PyInstaller via subprocess on the target file."""
