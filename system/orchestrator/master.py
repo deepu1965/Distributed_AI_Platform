@@ -239,7 +239,6 @@ def send_task(
     )
     return task_id
 
-
 def wait_for_result(task_id, timeout=30):
     start = time.time()
     while time.time() - start < timeout:
@@ -250,7 +249,7 @@ def wait_for_result(task_id, timeout=30):
     return {"task_id": task_id, "output": "ERROR: timeout waiting for result"}
 
 
-def _kafka_connected() -> bool:
+ def _kafka_connected() -> bool:
     try:
         admin = KafkaAdminClient(
             bootstrap_servers=KAFKA_BROKER,

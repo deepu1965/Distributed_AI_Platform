@@ -24,6 +24,12 @@
   <h1>Distributed App Console</h1>
 
   <div class="card">
+    <h2>Session</h2>
+    <button id="logoutBtn" class="secondary">Logout</button>
+    <div id="sessionInfo" class="mono"></div>
+  </div>
+
+  <div class="card">
     <h2>Upload App ZIP</h2>
     <form id="uploadForm">
       <label>App Name</label>
@@ -75,8 +81,33 @@
   </div>
 
   <script>
+    const TOKEN_KEY = 'platform_bearer_token';
+
+    function getToken() {
+      return localStorage.getItem(TOKEN_KEY) || '';
+    }
+
+    function setToken(token) {
+      if (token) {
+        localStorage.setItem(TOKEN_KEY, token);
+      } else {
+        localStorage.removeItem(TOKEN_KEY);
+      }
+      const info = document.getElementById('sessionInfo');
+      info.textContent = token
+        ? `Authenticated (token: ${token.slice(0, 12)}...)`
+        : 'Not authenticated';
+    }
+
     async function api(url, options = {}) {
-      const res = await fetch(url, options);
+      const token = getToken();
+      const headers = { ...(options.headers || {}) };
+      if (token) {
+        headers['Authorization'] = `Bearer ${token}`;
+      }
+      const requestOptions = { ...options, headers };
+
+      const res = await fetch(url, requestOptions);
       const text = await res.text();
       let body;
       try { body = JSON.parse(text); } catch { body = { raw: text }; }
@@ -144,6 +175,11 @@
       }
     });
 
+    document.getElementById('logoutBtn').addEventListener('click', () => {
+      setToken('');
+      window.location.href = '/';
+    });
+
     document.getElementById('runAppBtn').addEventListener('click', async () => {
       const out = document.getElementById('runResult');
         out.textContent = 'Submitting task and waiting for result...';
@@ -168,9 +204,15 @@
       }
     });
 
-    refreshApps().catch((err) => {
-      document.getElementById('appSummary').textContent = `Init failed: ${err.message}`;
-    });
+    const existingToken = getToken();
+    if (!existingToken) {
+      window.location.href = '/';
+    } else {
+      setToken(existingToken);
+      refreshApps().catch((err) => {
+        document.getElementById('appSummary').textContent = `Init failed: ${err.message}`;
+      });
+    }
   </script>
 </body>
 </html>

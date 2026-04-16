@@ -231,7 +231,14 @@ def _require_master_api_url() -> str:
 # ── Serve UI ─────────────────────────────────
 
 @app.get("/", response_class=HTMLResponse)
-async def serve_ui():
+async def serve_login_ui():
+    html_path = os.path.join(os.path.dirname(__file__), "login.html")
+    with open(html_path, "r") as f:
+        return f.read()
+
+
+@app.get("/console", response_class=HTMLResponse)
+async def serve_console_ui():
     html_path = os.path.join(os.path.dirname(__file__), "upload.html")
     with open(html_path, "r") as f:
         return f.read()
