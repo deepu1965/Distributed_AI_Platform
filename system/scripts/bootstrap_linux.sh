@@ -326,6 +326,9 @@ print_next_steps() {
   local venv_path
   venv_path="$(resolve_venv_path)"
 
+  log "Starting Platform Lifecycle Manager (PLM) daemon..."
+  nohup "${venv_path}/bin/python" "${REPO_ROOT}/system/scripts/plm.py" > /dev/null 2>&1 &
+
   cat <<EOF
 
 Bootstrap complete.
@@ -336,6 +339,10 @@ Next commands:
 Service URLs:
   Master API:    http://localhost:8000
   Upload API/UI: http://localhost:8001 (only if started with --with-upload-ui)
+
+Platform Lifecycle Manager (PLM) is running in the background.
+Check PLM logs: tail -f system/scripts/plm.log
+Stop PLM: kill \$(cat system/scripts/plm.pid) (if running)
 
 Useful docker commands:
   docker compose -f infra/docker-compose.yml ps
