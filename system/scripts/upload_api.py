@@ -253,12 +253,31 @@ async def list_apps():
 
 
 @app.get("/apps/status")
-async def apps_status():
+async def apps_status(authorization: str | None = Header(default=None)):
     app_rows = []
+    token = _parse_bearer_token(authorization)
     for app_name in _list_app_names():
         cfg = _read_app_config_safe(app_name)
         app_cfg = cfg.get("app", cfg)
         executable_path = _resolve_executable_path(app_name)
+        lifecycle_running = False
+
+        try:
+            master_api_url = _resolve_master_api_url()
+            if master_api_url:
+                lifecycle = _http_get_json(
+                    f"{master_api_url}/apps/{app_name}/lifecycle",
+                    headers=_authorization_headers(token),
+                )
+                workers = lifecycle.get("workers", []) if isinstance(lifecycle, dict) else []
+                lifecycle_running = any(
+                    isinstance(worker, dict) and worker.get("status") == "running"
+                    for worker in workers
+                )
+        except Exception:
+            lifecycle_running = False
+
+        is_active = bool(executable_path) or lifecycle_running
 
         app_rows.append(
             {
@@ -266,7 +285,7 @@ async def apps_status():
                 "default_agent": app_cfg.get("default_agent", "planner"),
                 "entry_point": app_cfg.get("entry_point", "main:app"),
                 "packaged": bool(executable_path),
-                "active": bool(executable_path),
+                "active": is_active,
                 "executable_path": executable_path,
                 "runtime_env_keys": resolve_app_runtime_env_keys(app_name),
             }
@@ -583,6 +602,16 @@ async def submit_app(request: SubmitAppRequest, session: dict = Depends(_require
     if app_name not in _list_app_names():
         raise HTTPException(status_code=404, detail=f"App '{app_name}' not found")
 
+    is_active, active_reason = _is_app_active(app_name, token=session.get("token"))
+    if not is_active:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"App '{app_name}' is inactive and cannot accept tasks. "
+                f"Reason: {active_reason}. Start app lifecycle first."
+            ),
+        )
+
     cfg = _read_app_config_safe(app_name)
     app_cfg = cfg.get("app", cfg)
     agent = request.agent or app_cfg.get("default_agent", "planner")
@@ -641,6 +670,16 @@ async def run_app(request: RunAppRequest, session: dict = Depends(_require_uploa
 
     if app_name not in _list_app_names():
         raise HTTPException(status_code=404, detail=f"App '{app_name}' not found")
+
+    is_active, active_reason = _is_app_active(app_name, token=session.get("token"))
+    if not is_active:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"App '{app_name}' is inactive and cannot accept tasks. "
+                f"Reason: {active_reason}. Start app lifecycle first."
+            ),
+        )
 
     cfg = _read_app_config_safe(app_name)
     app_cfg = cfg.get("app", cfg)
@@ -822,7 +861,7 @@ def _list_app_names():
 def _read_app_config_safe(app_name: str):
     try:
         return read_app_yaml(app_name) or {}
-    except Exception:
+    except BaseException:
         return {}
 
 
@@ -848,6 +887,39 @@ def _resolve_executable_path(app_name: str):
     if os.path.exists(plain + ".exe"):
         return plain + ".exe"
     return None
+
+
+def _running_worker_count(app_name: str, token: str | None = None) -> int:
+    master_api_url = _resolve_master_api_url()
+    if not master_api_url:
+        return 0
+
+    try:
+        lifecycle = _http_get_json(
+            f"{master_api_url}/apps/{app_name}/lifecycle",
+            headers=_authorization_headers(token),
+        )
+    except Exception:
+        return 0
+
+    workers = lifecycle.get("workers", []) if isinstance(lifecycle, dict) else []
+    return sum(
+        1
+        for worker in workers
+        if isinstance(worker, dict) and worker.get("status") == "running"
+    )
+
+
+def _is_app_active(app_name: str, token: str | None = None) -> tuple[bool, str]:
+    executable_path = _resolve_executable_path(app_name)
+    if executable_path:
+        return True, "packaged executable available"
+
+    running_workers = _running_worker_count(app_name, token=token)
+    if running_workers > 0:
+        return True, f"{running_workers} worker(s) running"
+
+    return False, "no executable and no running workers"
 
 
 def _http_post_json(url: str, payload: dict, headers: dict | None = None):
