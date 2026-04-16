@@ -400,12 +400,19 @@ async def upload_app(
         ]
 
         if missing:
+            discovered = sorted(os.listdir(extracted_root)) if os.path.isdir(extracted_root) else []
             raise HTTPException(
                 status_code=422,
-                detail=(
-                    f"Missing required file(s): {', '.join(missing)}. "
-                    f"Your zip must contain: main.py, __init__.py, {app_name}.yaml"
-                ),
+                detail={
+                    "message": (
+                        f"Missing required file(s): {', '.join(missing)}. "
+                        f"Your zip must contain: main.py, __init__.py, {app_name}.yaml"
+                    ),
+                    "app_name": app_name,
+                    "extracted_root": extracted_root,
+                    "missing": missing,
+                    "discovered_root_files": discovered,
+                },
             )
 
         # ── 6. Deploy files ───────────────────────
@@ -618,13 +625,35 @@ def _find_app_root(tmpdir: str, app_name: str) -> str:
     if os.path.exists(os.path.join(tmpdir, "main.py")):
         return tmpdir
 
-    # Nested layout — one level deep
-    for entry in os.listdir(tmpdir):
-        candidate = os.path.join(tmpdir, entry)
-        if os.path.isdir(candidate) and os.path.exists(os.path.join(candidate, "main.py")):
-            return candidate
+    # Robust nested layout discovery.
+    # We score candidate folders to prefer those that look like a full app root,
+    # while keeping behavior stable for current flat/one-level zips.
+    best_candidate = ""
+    best_score = -1
+    best_depth = 10**9
 
-    # Fallback — validation will surface the missing files
+    for root, _dirs, files in os.walk(tmpdir):
+        if "main.py" not in files:
+            continue
+
+        score = 1
+        if "__init__.py" in files:
+            score += 1
+        if f"{app_name}.yaml" in files:
+            score += 3
+
+        rel = os.path.relpath(root, tmpdir)
+        depth = 0 if rel == "." else rel.count(os.sep) + 1
+
+        if score > best_score or (score == best_score and depth < best_depth):
+            best_candidate = root
+            best_score = score
+            best_depth = depth
+
+    if best_candidate:
+        return best_candidate
+
+    # Fallback — validation will surface the missing files.
     return tmpdir
 
 
