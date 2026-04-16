@@ -91,6 +91,23 @@ Options:
   --python <binary>     Python binary to use (default: python3)
   --venv-dir <dir>      Virtual env directory (default: .venv)
   -h, --help            Show this help
+
+Environment Variables:
+  Set before running infrastructure:
+  - GEMINI_API_KEY      Google Generative AI API key
+  - GEMINI_MODEL        Model to use (default: gemini-2.5-flash-lite)
+  - KAFKA_BROKER        Kafka broker address (default: localhost:9092)
+  - TASK_TOPIC          Kafka task topic (default: tasks)
+  - RESULT_TOPIC        Kafka result topic (default: results)
+  - WORKER_GROUP        Kafka worker group (default: worker-group)
+  - ORCHESTRATOR_GROUP  Kafka orchestrator group (default: orchestrator-group)
+
+Infrastructure:
+  After bootstrap, start services with:
+  $ docker compose -f infra/docker-compose.yml up -d
+
+  Stop services with:
+  $ docker compose -f infra/docker-compose.yml down
 EOF
         exit 0
         ;;
