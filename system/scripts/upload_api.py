@@ -19,6 +19,7 @@
 import json
 import logging
 import os
+import threading
 from urllib.parse import urlparse, urlunparse
 import shutil
 import subprocess
@@ -52,6 +53,8 @@ logging.basicConfig(
 logger = logging.getLogger("upload_api")
 
 app = FastAPI(title="Distributed Agent Platform — App Uploader")
+_app_manual_status: dict[str, bool] = {}
+_app_manual_status_lock = threading.Lock()
 
 app.add_middleware(
     CORSMiddleware,
@@ -261,6 +264,7 @@ async def apps_status(authorization: str | None = Header(default=None)):
         app_cfg = cfg.get("app", cfg)
         executable_path = _resolve_executable_path(app_name)
         lifecycle_running = False
+        lifecycle_known = False
 
         try:
             master_api_url = _resolve_master_api_url()
@@ -269,15 +273,21 @@ async def apps_status(authorization: str | None = Header(default=None)):
                     f"{master_api_url}/apps/{app_name}/lifecycle",
                     headers=_authorization_headers(token),
                 )
+                lifecycle_known = True
                 workers = lifecycle.get("workers", []) if isinstance(lifecycle, dict) else []
                 lifecycle_running = any(
                     isinstance(worker, dict) and worker.get("status") == "running"
                     for worker in workers
                 )
         except Exception:
+            lifecycle_known = False
             lifecycle_running = False
 
-        is_active = bool(executable_path) or lifecycle_running
+        with _app_manual_status_lock:
+            manually_active = _app_manual_status.get(app_name, True)
+
+        runtime_active = lifecycle_running if lifecycle_known else bool(executable_path)
+        is_active = bool(manually_active and runtime_active)
 
         app_rows.append(
             {
@@ -316,6 +326,10 @@ class PackageAppRequest(BaseModel):
 class LoginRequest(BaseModel):
     username: str
     password: str
+
+
+class AppStatusRequest(BaseModel):
+    active: bool
 
 
 def _parse_bearer_token(authorization: str | None) -> str:
@@ -534,6 +548,16 @@ async def upload_app(
 
     try:
         binary_path, manifest_path = package(app_name)
+        if not os.path.exists(binary_path) or not os.path.exists(manifest_path):
+            _cleanup_uploaded_app_artifacts(app_name)
+            raise HTTPException(
+                status_code=500,
+                detail=(
+                    f"App upload failed during packaging for '{app_name}'. "
+                    "Built executable/manifest not found. Upload was rolled back."
+                ),
+            )
+
         package_info = {
             "requested": True,
             "status": "done",
@@ -541,11 +565,12 @@ async def upload_app(
             "manifest_path": manifest_path,
         }
     except SystemExit as exc:
+        _cleanup_uploaded_app_artifacts(app_name)
         raise HTTPException(
             status_code=500,
             detail=(
-                f"App uploaded, but packaging failed for '{app_name}'. "
-                f"Packager exited with code: {exc.code}"
+                f"App upload failed during packaging for '{app_name}'. "
+                f"Packager exited with code: {exc.code}. Upload was rolled back."
             ),
         )
 
@@ -557,10 +582,12 @@ async def upload_app(
             headers=_authorization_headers(_session.get("token")),
         )
     except HTTPException as exc:
+        _cleanup_uploaded_app_artifacts(app_name)
         raise HTTPException(
             status_code=500,
             detail=(
-                f"App uploaded and packaged, but failed to start application lifecycle on master: {exc.detail}"
+                f"App upload failed while starting lifecycle for '{app_name}': {exc.detail}. "
+                "Upload was rolled back."
             ),
         )
 
@@ -780,6 +807,8 @@ async def start_app_lifecycle(app_id: str, session: dict = Depends(_require_uplo
         {},
         headers=_authorization_headers(session.get("token")),
     )
+    with _app_manual_status_lock:
+        _app_manual_status[app_id] = True
     return result
 
 
@@ -799,7 +828,27 @@ async def stop_app_lifecycle(app_id: str, session: dict = Depends(_require_uploa
         {},
         headers=_authorization_headers(session.get("token")),
     )
+    with _app_manual_status_lock:
+        _app_manual_status[app_id] = False
     return result
+
+
+@app.post("/apps/{app_id}/status")
+async def set_app_status(app_id: str, request: AppStatusRequest, _session: dict = Depends(_require_upload_auth)):
+    app_id = app_id.strip().lower()
+    if not app_id:
+        raise HTTPException(status_code=400, detail="app_id is required")
+
+    if app_id not in _list_app_names():
+        raise HTTPException(status_code=404, detail=f"App '{app_id}' not found")
+
+    with _app_manual_status_lock:
+        _app_manual_status[app_id] = bool(request.active)
+
+    return {
+        "app_id": app_id,
+        "active": bool(request.active),
+    }
 
 
 # ── Helpers ───────────────────────────────────
@@ -845,6 +894,27 @@ def _find_app_root(tmpdir: str, app_name: str) -> str:
 
     # Fallback — validation will surface the missing files.
     return tmpdir
+
+
+def _cleanup_uploaded_app_artifacts(app_name: str) -> None:
+    app_dir = os.path.join(REPO_ROOT, "apps", app_name)
+    config_yaml = os.path.join(REPO_ROOT, "config", "application", f"{app_name}.yaml")
+    manifest_path = os.path.join(REPO_ROOT, "dist", f"{app_name}_manifest.json")
+    binary_path = os.path.join(REPO_ROOT, "dist", f"{app_name}_app")
+    binary_path_exe = binary_path + ".exe"
+
+    try:
+        if os.path.isdir(app_dir):
+            shutil.rmtree(app_dir, ignore_errors=True)
+    except Exception:
+        pass
+
+    for path in [config_yaml, manifest_path, binary_path, binary_path_exe]:
+        try:
+            if os.path.exists(path):
+                os.remove(path)
+        except Exception:
+            pass
 
 
 def _list_app_names():
@@ -911,6 +981,12 @@ def _running_worker_count(app_name: str, token: str | None = None) -> int:
 
 
 def _is_app_active(app_name: str, token: str | None = None) -> tuple[bool, str]:
+    with _app_manual_status_lock:
+        manually_active = _app_manual_status.get(app_name, True)
+
+    if not manually_active:
+        return False, "manually set to inactive"
+
     executable_path = _resolve_executable_path(app_name)
     if executable_path:
         return True, "packaged executable available"

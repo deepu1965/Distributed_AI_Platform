@@ -18,6 +18,9 @@
     .pill { padding: 2px 8px; border-radius: 12px; font-size: 12px; }
     .active { background: #1f7a4f; }
     .inactive { background: #733333; }
+    .inline-actions { display: flex; align-items: center; gap: 8px; }
+    .inline-actions select { margin: 0; min-width: 110px; }
+    .inline-actions button { margin: 0; width: auto; padding: 6px 10px; }
   </style>
 </head>
 <body>
@@ -151,6 +154,7 @@
         const workerCount = lifecycleData ? lifecycleData.worker_count : 0;
         const runningWorkers = lifecycleData ? (lifecycleData.workers || []).filter(w => w.status === 'running').length : 0;
         const workerStatus = workerCount > 0 ? `${runningWorkers}/${workerCount} running` : 'No workers';
+        const desiredStatus = app.active ? 'active' : 'inactive';
         
         const tr = document.createElement('tr');
         tr.innerHTML = `
@@ -162,7 +166,13 @@
           <td>${app.executable_path || '-'}</td>
           <td><span class="pill ${runningWorkers > 0 ? 'active' : 'inactive'}">${workerStatus}</span></td>
           <td>
-            <button onclick="showLifecycle('${app.app_name}')" class="secondary">Details</button>
+            <div class="inline-actions">
+              <select onchange="setAppStatus('${app.app_name}', this.value)">
+                <option value="active" ${desiredStatus === 'active' ? 'selected' : ''}>active</option>
+                <option value="inactive" ${desiredStatus === 'inactive' ? 'selected' : ''}>inactive</option>
+              </select>
+              <button onclick="showLifecycle('${app.app_name}')" class="secondary">Details</button>
+            </div>
           </td>
         `;
         table.appendChild(tr);
@@ -241,6 +251,33 @@
         content.textContent = workersText;
       } catch (err) {
         content.textContent = `Failed to load lifecycle: ${err.message}`;
+      }
+    }
+
+    async function setAppStatus(appId, status) {
+      const summary = document.getElementById('appSummary');
+      summary.textContent = `Updating ${appId} status to ${status}...`;
+
+      try {
+        await api(`/apps/${appId}/status`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ active: status === 'active' }),
+        });
+
+        const path = status === 'active'
+          ? `/apps/${appId}/lifecycle/start`
+          : `/apps/${appId}/lifecycle/stop`;
+
+        try {
+          await api(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+        } catch (lifecycleErr) {
+          // Keep manual status change even if lifecycle transition partially fails.
+          console.warn(`Lifecycle transition warning for ${appId}:`, lifecycleErr);
+        }
+        await refreshApps();
+      } catch (err) {
+        summary.textContent = `Status update failed for ${appId}: ${err.message}`;
       }
     }
 

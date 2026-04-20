@@ -2,7 +2,8 @@ app:
   app_id: app3
   name: modular-agent-app3
   entry_point: main:app
-  default_agent: modular_app3
+  default_agent: modular_app3celear
+  
   gemini_api_key_env: AIzaSyAyPsMBnDcxe5_AO6WrfZbw_eylAxJzJGg
   gemini_model: gemini-2.5-flash-lite 
   deployment:
